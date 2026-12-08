@@ -62,10 +62,10 @@ export function App() {
       setDragging(false);
       const dropped = [...(e.dataTransfer?.files ?? [])];
       const backup = dropped.find((f) => /\.rwbackup$/i.test(f.name));
-      const readable = dropped.filter((f) => f.type.startsWith('image/') || /\.(csv|tsv|txt|xlsx|xlsm|xls)$/i.test(f.name));
+      const readable = dropped.filter((f) => f.type.startsWith('image/') || /\.(csv|tsv|txt|xlsx|xlsm|xls|docx|docm|doc|pdf)$/i.test(f.name));
       const other = dropped.filter((f) => f !== backup && !readable.includes(f));
       if (other.length)
-        setToast(`Cannot read ${other.map((f) => f.name).join(', ')}. Use CSV, Excel, an image or a backup file.`);
+        setToast(`Cannot read ${other.map((f) => f.name).join(', ')}. Use CSV, Excel, Word, PDF, an image or a backup file.`);
       if (readable.length) {
         setIncoming((q) => [...q, ...readable]);
         location.hash = '/import';

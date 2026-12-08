@@ -2,9 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { db, newCycle, saveSettings } from '../db';
 import { importReports, importRoster } from '../lib/importer';
 import { autoMap, classify, parseFile, parseText, signature, TARGET_LABEL, toRows, type Sheet, type Target } from '../lib/isams';
+import { isDocument, readDocument, type Line } from '../lib/docs';
+import { tableSheet } from '../lib/segment';
 import { imageFromClipboard, readImage, type ReadRow } from '../lib/ocr';
 import { KIND_LABEL, type Kind } from '../types';
 import { Field, Icon, Seg, useData } from '../ui';
+import { DocumentReview } from './Document';
 import { ScreenshotReview } from './Screenshot';
 
 type What = 'roster' | 'reports';
@@ -18,6 +21,7 @@ export function ImportPage() {
   const [paste, setPaste] = useState('');
   const [error, setError] = useState('');
   const [results, setResults] = useState<string[]>([]);
+  const [failed, setFailed] = useState<string[]>([]);
   const setResult = (m: string) => m && setResults((r) => [...r, m]);
   const [verdict, setVerdict] = useState('');
   const [tpl, setTpl] = useState<Sheet | null>(null);
@@ -55,6 +59,7 @@ export function ImportPage() {
   };
   const [shot, setShot] = useState<{ url: string; rows: ReadRow[] } | null>(null);
   const [reading, setReading] = useState<number | null>(null);
+  const [doc, setDoc] = useState<{ name: string; lines: Line[] } | null>(null);
   const readShot = async (img: Blob) => {
     setError('');
     setReading(0);
@@ -81,7 +86,7 @@ export function ImportPage() {
   useEffect(() => {
     const h = (e: ClipboardEvent) => {
       const img = imageFromClipboard(e.clipboardData);
-      if (!img || sheet || shot) return;
+      if (!img || sheet || shot || doc) return;
       e.preventDefault();
       readShot(img);
     };
@@ -91,7 +96,7 @@ export function ImportPage() {
   // Take files dropped anywhere in the app, one at a time, whenever this screen is free.
   const taking = useRef<File | null>(null);
   const [opening, setOpening] = useState(false);
-  const idle = !sheet && !shot && !tpl && reading === null && !opening;
+  const idle = !sheet && !shot && !tpl && !doc && reading === null && !opening;
   useEffect(() => {
     const f = d.incoming[0];
     if (!idle || !f || taking.current === f) return;
@@ -110,9 +115,14 @@ export function ImportPage() {
     if (!f) return;
     if (f.type.startsWith('image/')) return readShot(f);
     try {
+      if (isDocument(f.name)) {
+        const lines = await readDocument(f);
+        const table = tableSheet(lines, f.name);
+        return table ? load(table) : setDoc({ name: f.name, lines });
+      }
       load(await parseFile(f));
     } catch (e) {
-      setError(`Could not read that file: ${(e as Error).message}`);
+      setFailed((x) => [...x, `Could not read ${f.name}: ${(e as Error).message}.`]);
     }
   };
 
@@ -168,6 +178,7 @@ export function ImportPage() {
         </div>
       )}
       {d.incoming.length > 0 && <div className="callout" style={{ marginBottom: 16 }}>{d.incoming.length} more file{d.incoming.length === 1 ? '' : 's'} waiting: {d.incoming.map((f) => f.name).join(', ')}. Each opens when you finish the one before.</div>}
+      {failed.map((m) => <div key={m} className="callout error" style={{ marginBottom: 16 }}>{m}</div>)}
       {error && <div className="callout error" style={{ marginBottom: 16 }}>{error}</div>}
 
       {reading !== null ? (
@@ -179,6 +190,9 @@ export function ImportPage() {
       ) : shot ? (
         <ScreenshotReview url={shot.url} rows={shot.rows} onCancel={() => setShot(null)}
           onDone={(msg) => { setShot(null); setResult(`Screenshot: ${msg}`); }} />
+      ) : doc ? (
+        <DocumentReview key={doc.name} name={doc.name} lines={doc.lines} onCancel={() => setDoc(null)}
+          onDone={(msg) => { setDoc(null); setResult(`${doc.name}: ${msg}`); }} />
       ) : tpl ? (
         <div className="card stack">
           <div className="spread">
@@ -214,10 +228,10 @@ export function ImportPage() {
       ) : !sheet ? (
         <div className="stack">
           <label className="drop">
-            <input type="file" accept=".csv,.tsv,.txt,.xlsx,.xls,.xlsm,image/*" hidden onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; onFile(fs[0]); }} />
+            <input type="file" accept=".csv,.tsv,.txt,.xlsx,.xls,.xlsm,.docx,.pdf,image/*" hidden onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; onFile(fs[0]); }} />
             <Icon name="down" size={22} />
             <div style={{ fontWeight: 600, marginTop: 6 }}>Drop files anywhere in the app, or click to choose</div>
-            <div className="muted small">Class lists, past reports, grades, an iSAMS upload template or a screenshot; several at once is fine. Files are read on this device and are not uploaded anywhere.</div>
+            <div className="muted small">Class lists, past reports (spreadsheet, Word or PDF), grades, an iSAMS upload template or a screenshot; several at once is fine. Files are read on this device and are not uploaded anywhere.</div>
           </label>
           <div className="card spread">
             <div>
@@ -240,7 +254,7 @@ export function ImportPage() {
             </div>
             <div className="card stack">
               <h2>Past reports</h2>
-              <p className="muted small">From Reports, export previous cycles with the comment text, grades, subject, teacher and cycle name. Your own reports teach the app your voice; everything appears beside each new report.</p>
+              <p className="muted small">From Reports, export previous cycles with the comment text, grades, subject, teacher and cycle name. Reports you kept as Word documents or PDFs can be dropped in too; they are split into one report per pupil for you to check. Your own reports teach the app your voice; everything appears beside each new report.</p>
             </div>
             <div className="card stack">
               <h2>This cycle's grades and subject reports</h2>

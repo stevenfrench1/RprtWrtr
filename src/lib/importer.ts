@@ -152,8 +152,8 @@ export async function importReports(rows: Row[], o: ReportOpts) {
   await db.reports.bulkPut([...out.values()]);
   const c = idx.counts();
   return (
-    `${created} reports added, ${merged} merged into existing ones` +
-    (c.added ? `, ${c.added} new pupils` : '') +
+    `${created} report${created === 1 ? '' : 's'} added, ${merged} merged into existing ones` +
+    (c.added ? `, ${c.added} new pupil${c.added === 1 ? '' : 's'}` : '') +
     (newCycles.length ? `, ${newCycles.length} new cycle${newCycles.length === 1 ? '' : 's'}` : '') +
     (skipped ? `; ${skipped} rows skipped for want of a cycle` : '') +
     '.'
