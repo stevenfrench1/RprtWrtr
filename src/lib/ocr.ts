@@ -30,6 +30,7 @@ export interface ReadPupil {
   surname: string;
   isamsId: string;
   gender: Gender | '';
+  byHand?: boolean; // the teacher chose the pronouns in the review table
   unsure: boolean;
 }
 

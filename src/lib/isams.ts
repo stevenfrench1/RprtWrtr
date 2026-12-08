@@ -111,6 +111,8 @@ export interface Row {
   preferred: string;
   surname: string;
   gender: Gender | '';
+  /** True when the teacher picked the pronouns by hand (for example while checking a screenshot). */
+  genderByHand?: boolean;
   year: string;
   form: string;
   house: string;

@@ -24,7 +24,7 @@ export function ScreenshotReview(props: { url: string; rows: ReadRow[]; onDone: 
   const run = async () => {
     setBusy(true);
     const rows: Row[] = valid.map((p) => ({
-      isamsId: p.isamsId.trim(), forename: p.forename.trim(), preferred: '', surname: p.surname.trim(), gender: p.gender,
+      isamsId: p.isamsId.trim(), forename: p.forename.trim(), preferred: '', surname: p.surname.trim(), gender: p.gender, genderByHand: p.byHand,
       year: '', form: '', house: '', set: '', subject: '', cycle: '', author: '', comment: '', grades: {},
     }));
     props.onDone(await importRoster(rows, { kind: existing?.kind ?? kind, defaultSet: setName.trim(), defaultSubject: subject.trim() }));
@@ -63,7 +63,7 @@ export function ScreenshotReview(props: { url: string; rows: ReadRow[]; onDone: 
                       <td style={{ width: 110 }}><input type="text" value={p.isamsId} aria-label="School ID" onChange={(e) => setPupils(pupils.map((x, j) => (j === i ? { ...x, isamsId: e.target.value } : x)))} /></td>
                       <td style={{ width: 170 }}>
                         <select value={p.gender} aria-label="Pronouns" style={{ width: '100%', borderColor: !p.gender && g.basis !== 'assumed' ? '#e2b560' : undefined }}
-                          onChange={(e) => setPupils(pupils.map((x, j) => (j === i ? { ...x, gender: e.target.value as Gender | '' } : x)))}>
+                          onChange={(e) => setPupils(pupils.map((x, j) => (j === i ? { ...x, gender: e.target.value as Gender | '', byHand: !!e.target.value } : x)))}>
                           <option value="">{g.basis === 'assumed' ? `${g.gender === 'm' ? 'he' : 'she'} (assumed)` : g.basis === 'ambiguous' ? 'Check: either-way name' : 'Check: name not known'}</option>
                           <option value="m">he</option><option value="f">she</option><option value="x">they</option>
                         </select>

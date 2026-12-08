@@ -1,7 +1,7 @@
 import { db, newCycle, today, uid } from '../db';
 import type { Cycle, Group, Kind, Pupil, Report } from '../types';
 import { guessDate, type Row } from './isams';
-import { assumeIfUnset } from './names';
+import { applyImportedGender, assumeIfUnset } from './names';
 
 const key = (f: string, s: string) => `${f}|${s}`.toLowerCase();
 
@@ -21,7 +21,7 @@ async function pupilIndex() {
     if (!p) {
       p = {
         id: uid(), isamsId: r.isamsId, forename: r.forename, preferred: r.preferred, surname: r.surname,
-        gender: r.gender || 'x', genderSrc: r.gender ? 'file' : undefined, year: r.year, form: r.form, house: r.house,
+        gender: 'x', year: r.year, form: r.form, house: r.house,
       };
       added++;
       if (p.isamsId) byId.set(p.isamsId, p);
@@ -32,14 +32,11 @@ async function pupilIndex() {
       p.forename ||= r.forename;
       p.surname ||= r.surname;
       if (r.preferred) p.preferred = r.preferred;
-      if (r.gender) {
-        p.gender = r.gender;
-        p.genderSrc = 'file';
-      }
       if (r.year) p.year = r.year;
       if (r.form) p.form = r.form;
       if (r.house) p.house = r.house;
     }
+    applyImportedGender(p, r.gender, r.genderByHand);
     // No gender column: assume from the forename where that is unambiguous; otherwise leave it flagged.
     assumeIfUnset(p);
     touched.set(p.id, p);

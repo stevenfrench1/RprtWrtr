@@ -58,3 +58,18 @@ export function assumeIfUnset(p: Pupil): boolean {
   p.genderSrc = 'assumed';
   return true;
 }
+
+/**
+ * Apply pronouns arriving with an import. A choice the teacher has confirmed by
+ * hand is kept whatever the file says; otherwise the file wins over a guess.
+ */
+export function applyImportedGender(p: Pupil, gender: Gender | '', byHand = false) {
+  if (!gender) return;
+  if (byHand) {
+    p.gender = gender;
+    p.genderSrc = 'confirmed';
+  } else if (p.genderSrc !== 'confirmed') {
+    p.gender = gender;
+    p.genderSrc = 'file';
+  }
+}

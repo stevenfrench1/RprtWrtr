@@ -6,7 +6,7 @@ import { makeMasker } from './pseudo';
 import { buildPrompt, parseReply } from './prompt';
 import { learnLesson, neutralise, personalise } from './voice';
 import { decrypt, encrypt } from './backup';
-import { guessGender, pronounState } from './names';
+import { applyImportedGender, assumeIfUnset, guessGender, pronounState } from './names';
 import { detectOrder, rowsToPupils, wordsToRows, type Word } from './ocr';
 
 const pupil = (id: string, forename: string, surname: string, gender: Pupil['gender'], preferred = ''): Pupil => ({
@@ -144,6 +144,20 @@ describe('pronouns from names', () => {
     expect(guessGender('Alex').basis).toBe('ambiguous');
     expect(guessGender('Samuel', 'Sam')).toEqual({ gender: 'm', basis: 'assumed' });
     expect(guessGender('Kasimir').basis).toBe('unknown');
+  });
+  it('keeps a pronoun the teacher confirmed, whatever later imports say', () => {
+    const p = pupil('9', 'Alex', 'Pym', 'x');
+    expect(assumeIfUnset(p)).toBe(false); // either-way name: never guessed
+    applyImportedGender(p, 'm'); // a file says male
+    expect([p.gender, p.genderSrc]).toEqual(['m', 'file']);
+    applyImportedGender(p, 'f', true); // the teacher corrects it by hand
+    applyImportedGender(p, 'm'); // the same file is imported again
+    expect(assumeIfUnset(p)).toBe(false);
+    expect([p.gender, p.genderSrc]).toEqual(['f', 'confirmed']);
+    const q = pupil('8', 'George', 'Hartley', 'x');
+    assumeIfUnset(q);
+    applyImportedGender(q, 'f'); // a file overrides a mere assumption
+    expect([q.gender, q.genderSrc]).toEqual(['f', 'file']);
   });
   it('tracks where pronouns came from', () => {
     expect(pronounState({ gender: 'x' })).toBe('unset');
