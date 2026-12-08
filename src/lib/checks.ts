@@ -1,4 +1,5 @@
 import { knownAs, type Kind, type Limit, type Pupil } from '../types';
+import { pronounState } from './names';
 
 export interface Issue {
   id: string;
@@ -141,7 +142,10 @@ export function runChecks(text: string, ctx: CheckCtx): Issue[] {
   const she = /\b(she|her|hers|herself|girl)\b/i.test(t);
   if (me.gender === 'm' && she) add('pronoun', 'error', 'Contains she/her for a pupil recorded as male');
   if (me.gender === 'f' && he) add('pronoun', 'error', 'Contains he/him/his for a pupil recorded as female');
-  if (me.gender === 'x' && (he || she)) add('pronoun', 'warn', 'Contains he or she; pupil is recorded as they/them');
+  const ps = pronounState(me);
+  if (ps === 'confirmed' && me.gender === 'x' && (he || she)) add('pronoun', 'warn', 'Contains he or she; pupil is recorded as they/them');
+  if (ps === 'assumed') add('assumed', 'warn', `Pronouns (${me.gender === 'm' ? 'he' : 'she'}) were assumed from the name; confirm them above`);
+  if (ps === 'unset') add('unset', 'warn', 'Pronouns are not set; choose them above before drafting');
 
   // Leftovers from drafting
   const left = t.match(/\{\{?[^}]*\}?\}|\[\[[^\]]*\]\]|\b[PQ]\d{2}\b|\[(redacted|a teacher|email)\]|\bQUERY:|\bXX+\b|\bTBC\b/);

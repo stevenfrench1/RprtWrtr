@@ -5,6 +5,8 @@ A report-writing desk for one teacher: subject, form tutor and housemaster repor
 ## What it does
 
 - **Import from iSAMS** (CSV or Excel): class lists, past reports, this cycle's grades and colleagues' subject reports. Columns are matched automatically, previewed before saving, and the layout is remembered for next time.
+- **Paste a screenshot of a class list**: on the import screen, paste an image from the clipboard; the names, School IDs and genders are read on the device (no image is uploaded) and shown beside the screenshot for checking before anything is saved.
+- **Pronouns**: taken from the iSAMS gender column where there is one. Otherwise assumed from the forename when it is clear-cut and marked as assumed; names used either way, or not on the app's list, are flagged for you to choose. One screen confirms or corrects them all, and anything you set is never overwritten.
 - **Notes all term**: press `N` on any screen, type a name and a sentence. Notes are the evidence every draft is built from.
 - **Draft the set**: builds one prompt for a whole class containing your voice profile, a spread of reports you have written, the corrections you made to earlier drafts, and each pupil's notes, grades and previous reports. You paste it into Claude and paste the reply back; the app files each report against the right pupil.
 - **Pseudonymised**: pupil names, teacher names, email addresses and any words you list are replaced with placeholders before the prompt is shown, and restored on your device afterwards. The dialog warns if anything name-like slipped through.
@@ -17,7 +19,7 @@ A report-writing desk for one teacher: subject, form tutor and housemaster repor
 
 ## Where the data lives
 
-Everything is stored in the browser's own database (IndexedDB) on the device. There is no server and no account. The built app carries a Content Security Policy of `connect-src 'none'`, so the browser itself refuses any outbound connection. Clearing browser data removes the work; make backups.
+Everything is stored in the browser's own database (IndexedDB) on the device. There is no server and no account. The built app carries a Content Security Policy of `connect-src 'self'`, so the browser refuses any connection except to the app's own address, which it uses only to load its own files (including the text recognition engine for screenshots). Clearing browser data removes the work; make backups.
 
 ## Running it
 

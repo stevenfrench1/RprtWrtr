@@ -14,6 +14,8 @@ export interface Pupil {
   preferred: string;
   surname: string;
   gender: Gender;
+  /** Where the pronouns came from: the iSAMS file, the teacher, or an assumption from the name. */
+  genderSrc?: 'file' | 'confirmed' | 'assumed';
   year: string;
   form: string;
   house: string;

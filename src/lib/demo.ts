@@ -40,7 +40,7 @@ const OTHERS: [string, string][] = [
 
 export async function loadDemo() {
   const pupils: Pupil[] = P.map(([forename, preferred, surname, gender], i) => ({
-    id: uid(), isamsId: `DEMO${100 + i}`, forename, preferred, surname, gender, year: '9', form: '9B', house: 'Larkrise',
+    id: uid(), isamsId: `DEMO${100 + i}`, forename, preferred, surname, gender, genderSrc: 'file', year: '9', form: '9B', house: 'Larkrise',
   }));
   const subject: Group = { id: uid(), name: '9H2 (demo)', kind: 'subject', subject: 'History', pupilIds: pupils.map((p) => p.id) };
   const tutor: Group = { id: uid(), name: '9B tutor group (demo)', kind: 'tutor', subject: '', pupilIds: pupils.slice(0, 3).map((p) => p.id) };

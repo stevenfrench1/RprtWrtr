@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { db, uid } from '../db';
-import { fullName, KIND_LABEL, type Gender, type Kind, type Pupil } from '../types';
+import { fullName, KIND_LABEL, type Kind, type Pupil } from '../types';
+import { assumeIfUnset, pronounState } from '../lib/names';
 import { byName, Commit, Dialog, Field, Icon, Seg, useData } from '../ui';
+import { PronounControl, PronounReview } from './Pronouns';
 
 export function PupilsPage() {
   const d = useData();
@@ -12,7 +14,9 @@ export function PupilsPage() {
   const list = d.pupils
     .filter((p) => words.every((w) => `${fullName(p)} ${p.forename} ${p.form} ${p.house} ${p.year}`.toLowerCase().includes(w)))
     .sort(byName);
-  const unset = d.pupils.filter((p) => p.gender === 'x').length;
+  const [reviewing, setReviewing] = useState(false);
+  const unset = d.pupils.filter((p) => pronounState(p) === 'unset').length;
+  const assumed = d.pupils.filter((p) => pronounState(p) === 'assumed').length;
   const addPupil = async () => {
     const id = uid();
     await db.pupils.add({ id, isamsId: '', forename: '', preferred: '', surname: '', gender: 'x', year: '', form: '', house: '' });
@@ -39,9 +43,13 @@ export function PupilsPage() {
         {tab === 'pupils' && <input type="search" className="grow" placeholder="Search by name, form or house" value={q} onChange={(e) => setQ(e.target.value)} />}
       </div>
 
-      {tab === 'pupils' && unset > 0 && (
-        <div className="callout warn" style={{ marginBottom: 14 }}>
-          {unset} pupil{unset === 1 ? ' has' : 's have'} no pronouns recorded, so drafts will use "they" and the pronoun check cannot work. Include a gender column in the iSAMS export, or set them here.
+      {tab === 'pupils' && unset + assumed > 0 && (
+        <div className={`callout ${unset ? 'warn' : ''} spread`} style={{ marginBottom: 14 }}>
+          <span>
+            {unset > 0 && <><b>{unset} pupil{unset === 1 ? ' needs' : 's need'} pronouns choosing</b> (the name is used either way, or is not one the app knows). </>}
+            {assumed > 0 && <>{assumed} {assumed === 1 ? 'has' : 'have'} pronouns assumed from the name, waiting for you to confirm.</>}
+          </span>
+          <button className="btn sm" onClick={() => setReviewing(true)}>Check pronouns</button>
         </div>
       )}
 
@@ -55,7 +63,7 @@ export function PupilsPage() {
                   <tr key={p.id} className="click" onClick={() => setOpen(p.id)}>
                     <td><b style={{ fontWeight: 600 }}>{p.surname}</b>, {p.forename}{p.preferred && p.preferred !== p.forename ? ` (${p.preferred})` : ''}</td>
                     <td>{p.year}</td><td>{p.form}</td><td>{p.house}</td>
-                    <td>{p.gender === 'm' ? 'he' : p.gender === 'f' ? 'she' : <span className="pill warn">not set</span>}</td>
+                    <td onClick={(e) => e.stopPropagation()}><PronounControl pupil={p} /></td>
                     <td className="muted small">{d.groups.filter((g) => g.pupilIds.includes(p.id)).map((g) => g.name).join(', ')}</td>
                     <td>{d.reports.filter((r) => r.pupilId === p.id && r.text.trim()).length}</td>
                     <td>{d.notes.filter((n) => n.pupilId === p.id).length}</td>
@@ -98,6 +106,7 @@ export function PupilsPage() {
           <div className="empty card"><h2>No sets yet</h2><p>Sets are created automatically when you import a class list with a set column.</p></div>
         ))}
 
+      {reviewing && <PronounReview onClose={() => setReviewing(false)} />}
       {open && d.pupilMap.get(open) && <Profile pupil={d.pupilMap.get(open)!} onClose={() => setOpen('')} />}
     </div>
   );
@@ -105,7 +114,12 @@ export function PupilsPage() {
 
 function Profile({ pupil: p, onClose }: { pupil: Pupil; onClose: () => void }) {
   const d = useData();
-  const set = (patch: Partial<Pupil>) => db.pupils.update(p.id, patch);
+  const set = (patch: Partial<Pupil>) => {
+    // A newly typed forename gets the same name-based assumption as an import would give it.
+    const next = { ...p, ...patch };
+    if (patch.forename !== undefined && assumeIfUnset(next)) Object.assign(patch, { gender: next.gender, genderSrc: next.genderSrc });
+    return db.pupils.update(p.id, patch);
+  };
   const reports = d.reports
     .filter((r) => r.pupilId === p.id && r.text.trim())
     .sort((a, b) => (d.cycleMap.get(b.cycleId)?.date ?? '').localeCompare(d.cycleMap.get(a.cycleId)?.date ?? ''));
@@ -126,11 +140,7 @@ function Profile({ pupil: p, onClose }: { pupil: Pupil; onClose: () => void }) {
         <Field label="Known as"><Commit value={p.preferred} placeholder={p.forename} onCommit={(v) => set({ preferred: v })} /></Field>
         <Field label="Surname"><Commit value={p.surname} onCommit={(v) => set({ surname: v })} /></Field>
         <Field label="School ID"><Commit value={p.isamsId} onCommit={(v) => set({ isamsId: v })} /></Field>
-        <Field label="Pronouns">
-          <select value={p.gender} onChange={(e) => set({ gender: e.target.value as Gender })}>
-            <option value="m">he / him</option><option value="f">she / her</option><option value="x">they / them (or not set)</option>
-          </select>
-        </Field>
+        <div className="field" style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, fontWeight: 500 }}>Pronouns<PronounControl pupil={p} /></div>
         <Field label="Year"><Commit value={p.year} onCommit={(v) => set({ year: v })} /></Field>
         <Field label="Form"><Commit value={p.form} onCommit={(v) => set({ form: v })} /></Field>
         <Field label="House"><Commit value={p.house} onCommit={(v) => set({ house: v })} /></Field>

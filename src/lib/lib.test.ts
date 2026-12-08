@@ -6,6 +6,8 @@ import { makeMasker } from './pseudo';
 import { buildPrompt, parseReply } from './prompt';
 import { learnLesson, neutralise, personalise } from './voice';
 import { decrypt, encrypt } from './backup';
+import { guessGender, pronounState } from './names';
+import { detectOrder, rowsToPupils, wordsToRows, type Word } from './ocr';
 
 const pupil = (id: string, forename: string, surname: string, gender: Pupil['gender'], preferred = ''): Pupil => ({
   id, isamsId: `S${id}`, forename, preferred, surname, gender, year: '9', form: '', house: '',
@@ -127,5 +129,59 @@ describe('backup', () => {
     expect(file).not.toContain('pupils');
     expect(await decrypt(file, 'correct horse')).toBe('{"pupils":[1]}');
     await expect(decrypt(file, 'wrong')).rejects.toThrow(/Wrong passphrase/);
+  });
+});
+
+describe('pronouns from names', () => {
+  it('assumes only when the name is clear-cut', () => {
+    expect(guessGender('Henrietta')).toEqual({ gender: 'f', basis: 'assumed' });
+    expect(guessGender('Jean-Paul').basis).toBe('unknown');
+    expect(guessGender('Alex').basis).toBe('ambiguous');
+    expect(guessGender('Samuel', 'Sam')).toEqual({ gender: 'm', basis: 'assumed' });
+    expect(guessGender('Kasimir').basis).toBe('unknown');
+  });
+  it('tracks where pronouns came from', () => {
+    expect(pronounState({ gender: 'x' })).toBe('unset');
+    expect(pronounState({ gender: 'm', genderSrc: 'assumed' })).toBe('assumed');
+    expect(pronounState({ gender: 'x', genderSrc: 'confirmed' })).toBe('confirmed');
+    expect(pronounState({ gender: 'f' })).toBe('confirmed');
+  });
+});
+
+describe('class list screenshots', () => {
+  // Lay words out as a recogniser would report them: one entry per word with its box.
+  const layout = (table: string[][], colX: number[]): Word[] =>
+    table.flatMap((row, r) =>
+      row.flatMap((cell, c) => {
+        let x = colX[c];
+        return cell.split(' ').filter(Boolean).map((text) => {
+          const w = { text, x0: x, x1: x + text.length * 8, y0: r * 30 + (c % 2), y1: r * 30 + 14, conf: 92 };
+          x = w.x1 + 5;
+          return w;
+        });
+      }),
+    );
+  it('reads a grid with tick-boxes, IDs and separate name columns', () => {
+    const rows = wordsToRows(layout([
+      ['', 'School ID', 'Surname', 'Forename', 'Form', 'House'],
+      ['O', '101234', 'Ashcombe', 'Barnaby', '9B', 'Larkrise'],
+      ['J', '101377', 'Farrow', 'Ottilie', '9B', 'Larkrise'],
+      ['', '100982', 'Mensah-Lyle', 'Kwame', '9B', 'Larkrise'],
+      ['Oo', '101200', 'de Souza', 'Charlie', '9B', 'Larkrise'],
+    ], [10, 60, 180, 340, 480, 560]));
+    expect(rowsToPupils(rows, 'forenameFirst').map((p) => `${p.forename}|${p.surname}|${p.isamsId}`)).toEqual([
+      'Barnaby|Ashcombe|101234', 'Ottilie|Farrow|101377', 'Kwame|Mensah-Lyle|100982', 'Charlie|de Souza|101200',
+    ]);
+  });
+  it('reads names without a header, using known forenames to tell the columns apart', () => {
+    const rows = wordsToRows(layout([['Ashcombe', 'Barnaby', 'M'], ['Farrow', 'Ottilie', 'F'], ['Zielinski', 'Kasimir', 'M']], [10, 200, 380]));
+    expect(rowsToPupils(rows, 'forenameFirst').map((p) => `${p.forename} ${p.surname} ${p.gender}`)).toEqual(['Barnaby Ashcombe m', 'Ottilie Farrow f', 'Kasimir Zielinski m']);
+  });
+  it('reads one-column lists in either order', () => {
+    const a = wordsToRows(layout([['1', 'ASHCOMBE, Barnaby'], ['2', "O'CONNOR, Niamh"]], [10, 60]));
+    expect(rowsToPupils(a, detectOrder(a)).map((p) => `${p.forename} ${p.surname}`)).toEqual(['Barnaby Ashcombe', "Niamh O'Connor"]);
+    const b = wordsToRows(layout([['Farrow Ottilie'], ['Voss Henrietta'], ['DE SOUZA Charlie']], [10]));
+    expect(detectOrder(b)).toBe('surnameFirst');
+    expect(rowsToPupils(b, 'surnameFirst').map((p) => `${p.forename} ${p.surname}`)).toEqual(['Ottilie Farrow', 'Henrietta Voss', 'Charlie De Souza']);
   });
 });

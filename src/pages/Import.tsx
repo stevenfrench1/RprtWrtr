@@ -1,9 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { db, newCycle, saveSettings } from '../db';
 import { importReports, importRoster } from '../lib/importer';
 import { autoMap, parseFile, parseText, signature, TARGET_LABEL, toRows, type Sheet, type Target } from '../lib/isams';
+import { imageFromClipboard, readImage, type ReadRow } from '../lib/ocr';
 import { KIND_LABEL, type Kind } from '../types';
 import { Field, Icon, Seg, useData } from '../ui';
+import { ScreenshotReview } from './Screenshot';
 
 type What = 'roster' | 'reports';
 
@@ -37,8 +39,45 @@ export function ImportPage() {
     if (Object.values(m).includes('comment')) setWhat('reports');
     setCycleChoice(Object.values(m).includes('cycle') ? '@column' : d.current?.id ?? '@new');
   };
+  const [shot, setShot] = useState<{ url: string; rows: ReadRow[] } | null>(null);
+  const [reading, setReading] = useState<number | null>(null);
+  const readShot = async (img: Blob) => {
+    setError('');
+    setResult('');
+    setReading(0);
+    try {
+      const rows = await readImage(img, setReading);
+      setShot({ url: URL.createObjectURL(img), rows });
+    } catch (e) {
+      setError(`Could not read that image: ${(e as Error).message}`);
+    }
+    setReading(null);
+  };
+  const pasteButton = async () => {
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((t) => t.startsWith('image/'));
+        if (type) return readShot(await item.getType(type));
+      }
+      setError('There is no image on the clipboard. Take the screenshot to the clipboard first, then paste.');
+    } catch {
+      setError('The browser would not allow reading the clipboard. Click this page and press Ctrl or Cmd with V instead.');
+    }
+  };
+  // Pasting an image anywhere on this page reads it as a class list.
+  useEffect(() => {
+    const h = (e: ClipboardEvent) => {
+      const img = imageFromClipboard(e.clipboardData);
+      if (!img || sheet || shot) return;
+      e.preventDefault();
+      readShot(img);
+    };
+    document.addEventListener('paste', h);
+    return () => document.removeEventListener('paste', h);
+  });
   const onFile = async (f?: File) => {
     if (!f) return;
+    if (f.type.startsWith('image/')) return readShot(f);
     try {
       load(await parseFile(f));
     } catch (e) {
@@ -99,16 +138,32 @@ export function ImportPage() {
       )}
       {error && <div className="callout error" style={{ marginBottom: 16 }}>{error}</div>}
 
-      {!sheet ? (
+      {reading !== null ? (
+        <div className="card stack">
+          <h2>Reading the screenshot…</h2>
+          <div className="progress"><i style={{ width: `${Math.max(4, reading * 100)}%` }} /></div>
+          <p className="muted small">This happens on your device. The first time takes a few seconds longer while the reader loads.</p>
+        </div>
+      ) : shot ? (
+        <ScreenshotReview url={shot.url} rows={shot.rows} onCancel={() => setShot(null)}
+          onDone={(msg) => { setShot(null); setWhat('roster'); setResult(msg); }} />
+      ) : !sheet ? (
         <div className="stack">
           <label className={`drop ${over ? 'over' : ''}`}
             onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
             onDrop={(e) => { e.preventDefault(); setOver(false); onFile(e.dataTransfer.files[0]); }}>
-            <input type="file" accept=".csv,.tsv,.txt,.xlsx,.xls,.xlsm" hidden onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ''; }} />
+            <input type="file" accept=".csv,.tsv,.txt,.xlsx,.xls,.xlsm,image/*" hidden onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ''; }} />
             <Icon name="down" size={22} />
             <div style={{ fontWeight: 600, marginTop: 6 }}>Drop an iSAMS export here, or click to choose</div>
             <div className="muted small">CSV or Excel. The file is read on this device and is not uploaded anywhere.</div>
           </label>
+          <div className="card spread">
+            <div>
+              <h2>Or paste a screenshot of a class list</h2>
+              <p className="muted small">Copy a screenshot of the list in iSAMS to the clipboard (on a Mac, Ctrl Cmd Shift 4), then press <kbd>⌘</kbd> <kbd>V</kbd> anywhere on this page. Names are read on this device and you check them before anything is saved.</p>
+            </div>
+            <button className="btn" onClick={pasteButton}><Icon name="copy" /> Paste screenshot</button>
+          </div>
           <details>
             <summary className="muted small">Or paste rows copied from a spreadsheet or an iSAMS grid</summary>
             <div className="stack" style={{ marginTop: 8 }}>

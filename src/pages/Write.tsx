@@ -7,6 +7,7 @@ import { learnLesson, personalise, phraseBank } from '../lib/voice';
 import { fullName, KIND_LABEL, knownAs, type Cycle, type Group, type Pupil, type Report } from '../types';
 import { byName, copyText, Icon, Seg, useData } from '../ui';
 import { DraftDialog } from './Draft';
+import { PronounControl } from './Pronouns';
 
 type Tab = 'checks' | 'then' | 'subjects' | 'phrases';
 
@@ -233,11 +234,14 @@ function Desk(props: { cycle: Cycle; group: Group; report: Report; pupil: Pupil;
             <h1>{fullName(p)}</h1>
             <p className="muted" style={{ marginTop: 4 }}>
               {[p.year && `Year ${p.year}`, p.form, p.house, group.subject || KIND_LABEL[group.kind]].filter(Boolean).join(' · ')}
-              {p.gender === 'x' && <> · <button className="btn ghost sm" onClick={() => d.go('pupils')}>pronouns not set</button></>}
+
             </p>
           </div>
+          <span className="row" style={{ flexWrap: 'nowrap' }}>
+          <PronounControl pupil={p} />
           <span className={`pill ${r.status === 'final' ? 'ok' : r.status === 'draft' ? 'warn' : ''}`}>
             {r.status === 'final' ? 'Final' : r.status === 'draft' ? 'In draft' : 'Not started'}
+          </span>
           </span>
         </div>
 
