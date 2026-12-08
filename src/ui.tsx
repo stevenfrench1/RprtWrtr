@@ -1,0 +1,123 @@
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import type { AppSettings, Cycle, Group, Lesson, Note, Pupil, Report } from './types';
+
+export interface Data {
+  pupils: Pupil[];
+  groups: Group[];
+  cycles: Cycle[];
+  reports: Report[];
+  notes: Note[];
+  lessons: Lesson[];
+  settings: AppSettings;
+  pupilMap: Map<string, Pupil>;
+  groupMap: Map<string, Group>;
+  cycleMap: Map<string, Cycle>;
+  current?: Cycle;
+  go: (route: string) => void;
+  toast: (msg: string) => void;
+  quickNote: (pupilId?: string) => void;
+}
+
+export const DataCtx = createContext<Data>(null as unknown as Data);
+export const useData = () => useContext(DataCtx);
+
+const PATHS: Record<string, string> = {
+  home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
+  pen: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
+  note: 'M4 4h16v12l-4 4H4zM16 20v-4h4M8 9h8M8 13h5',
+  people: 'M16 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 20v-2a4 4 0 0 0-3-3.9M16 2.1a4 4 0 0 1 0 7.8',
+  voice: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3M19 10v2a7 7 0 0 1-14 0v-2M12 19v3',
+  down: 'M12 3v12m0 0-4-4m4 4 4-4M4 21h16',
+  up: 'M12 15V3m0 0L8 7m4-4 4 4M4 21h16',
+  cog: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.9 2.9l-.1-.1a1.7 1.7 0 0 0-2.8 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.8-1.2l-.1.1a2 2 0 1 1-2.9-2.9l.1-.1a1.7 1.7 0 0 0-1.2-2.8H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.8l-.1-.1a2 2 0 1 1 2.9-2.9l.1.1a1.7 1.7 0 0 0 2.8-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.8 1.2l.1-.1a2 2 0 1 1 2.9 2.9l-.1.1a1.7 1.7 0 0 0 1.2 2.8h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1',
+  lock: 'M6 11V7a6 6 0 0 1 12 0v4M5 11h14v10H5z',
+  plus: 'M12 5v14M5 12h14',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  check: 'm5 12 5 5L20 7',
+  x: 'M6 6l12 12M18 6 6 18',
+  spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z',
+  arrow: 'M5 12h14m0 0-5-5m5 5-5 5',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+};
+
+export function Icon({ name, size = 16 }: { name: string; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d={PATHS[name]} />
+    </svg>
+  );
+}
+
+export function Dialog(props: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; narrow?: boolean; head?: ReactNode }) {
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  });
+  return (
+    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}>
+      <div className={`dialog ${props.narrow ? 'narrow' : ''}`} role="dialog" aria-label={props.title}>
+        <header>
+          <h2>{props.title}</h2>
+          {props.head}
+          <button className="btn ghost sm" onClick={props.onClose} aria-label="Close"><Icon name="x" /></button>
+        </header>
+        <div className="body">{props.children}</div>
+        {props.footer && <footer>{props.footer}</footer>}
+      </div>
+    </div>
+  );
+}
+
+export function Seg<T extends string>(props: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  return (
+    <div className="seg" role="tablist">
+      {props.options.map(([v, label]) => (
+        <button key={v} role="tab" aria-selected={v === props.value} className={v === props.value ? 'on' : ''} onClick={() => props.onChange(v)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Field(props: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <label className="field">
+      <span>
+        {props.label} {props.hint && <span className="hint">{props.hint}</span>}
+      </span>
+      {props.children}
+    </label>
+  );
+}
+
+/** A text input that edits a local copy and commits when you leave it. */
+export function Commit(props: { value: string; onCommit: (v: string) => void; area?: boolean; rows?: number; placeholder?: string; type?: string; style?: React.CSSProperties }) {
+  const [v, setV] = useState(props.value);
+  useEffect(() => setV(props.value), [props.value]);
+  const common = {
+    value: v,
+    placeholder: props.placeholder,
+    style: props.style,
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setV(e.target.value),
+    onBlur: () => v !== props.value && props.onCommit(v),
+  };
+  return props.area ? <textarea rows={props.rows ?? 3} {...common} /> : <input type={props.type ?? 'text'} {...common} />;
+}
+
+export async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+}
+
+export const byName = (a: Pupil, b: Pupil) =>
+  a.surname.localeCompare(b.surname) || (a.preferred || a.forename).localeCompare(b.preferred || b.forename);

@@ -1,0 +1,99 @@
+import Dexie, { type Table } from 'dexie';
+import {
+  DEFAULT_LIMITS,
+  DEFAULT_SETTINGS,
+  type AppSettings,
+  type Cycle,
+  type Group,
+  type Lesson,
+  type Note,
+  type Pupil,
+  type Report,
+} from './types';
+
+class DB extends Dexie {
+  pupils!: Table<Pupil, string>;
+  groups!: Table<Group, string>;
+  cycles!: Table<Cycle, string>;
+  reports!: Table<Report, string>;
+  notes!: Table<Note, string>;
+  lessons!: Table<Lesson, string>;
+  settings!: Table<{ key: string; value: unknown }, string>;
+
+  constructor() {
+    super('rprtwrtr');
+    this.version(1).stores({
+      pupils: 'id, isamsId, surname',
+      groups: 'id',
+      cycles: 'id',
+      reports: 'id, cycleId, pupilId, groupId',
+      notes: 'id, pupilId',
+      lessons: 'id',
+      settings: 'key',
+    });
+  }
+}
+
+export const db = new DB();
+export const uid = () => crypto.randomUUID();
+export const today = () => new Date().toISOString().slice(0, 10);
+
+export const TABLES = ['pupils', 'groups', 'cycles', 'reports', 'notes', 'lessons', 'settings'] as const;
+
+export function mergeSettings(stored: unknown): AppSettings {
+  const s = (stored ?? {}) as Partial<AppSettings>;
+  return {
+    ...DEFAULT_SETTINGS,
+    ...s,
+    voice: { ...DEFAULT_SETTINGS.voice, ...(s.voice ?? {}) },
+    exportCfg: { ...DEFAULT_SETTINGS.exportCfg, ...(s.exportCfg ?? {}) },
+  };
+}
+
+export async function saveSettings(patch: Partial<AppSettings>) {
+  const cur = mergeSettings((await db.settings.get('app'))?.value);
+  await db.settings.put({ key: 'app', value: { ...cur, ...patch } });
+}
+
+export function newCycle(name: string, date = today(), current = false): Cycle {
+  return { id: uid(), name, date, current, limits: structuredClone(DEFAULT_LIMITS) };
+}
+
+export async function setCurrentCycle(id: string) {
+  await db.transaction('rw', db.cycles, async () => {
+    const all = await db.cycles.toArray();
+    await db.cycles.bulkPut(all.map((c) => ({ ...c, current: c.id === id })));
+  });
+}
+
+export function blankReport(cycleId: string, pupilId: string, group: Group, author: string): Report {
+  return {
+    id: uid(),
+    cycleId,
+    pupilId,
+    groupId: group.id,
+    kind: group.kind,
+    subject: group.subject,
+    author,
+    mine: true,
+    grades: {},
+    text: '',
+    aiDraft: '',
+    query: '',
+    status: 'todo',
+    copied: false,
+    updatedAt: Date.now(),
+  };
+}
+
+/** Make sure every pupil in the set has a report of mine for this cycle. */
+export async function ensureReports(cycleId: string, group: Group, author: string) {
+  const existing = await db.reports.where('cycleId').equals(cycleId).toArray();
+  const have = new Set(existing.filter((r) => r.mine && r.groupId === group.id).map((r) => r.pupilId));
+  const missing = group.pupilIds.filter((id) => !have.has(id));
+  if (missing.length) await db.reports.bulkAdd(missing.map((id) => blankReport(cycleId, id, group, author)));
+}
+
+export async function wipeAll() {
+  await Promise.all(TABLES.map((t) => db.table(t).clear()));
+}
