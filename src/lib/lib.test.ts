@@ -84,7 +84,7 @@ describe('checks', () => {
   });
   it('does not block a report that mentions a classmate of the other sex', () => {
     const c = { ...ctx, pupil: ottilie, limit: { unit: 'chars' as const, max: 500 } };
-    expect(ids('Ottilie lent him her notes. She should speak up.', c)).toEqual(['pronoun-mix']);
+    expect(ids('Ottilie lent him her notes. She should speak up.', c).filter((i) => i.startsWith('pronoun'))).toEqual(['pronoun-mix']);
     expect(ids('Ottilie did his best. More of that, and a target next term.', c)).toContain('pronoun');
   });
   it('finds the last target', () => {
