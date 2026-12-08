@@ -82,6 +82,11 @@ describe('checks', () => {
     const others = [{ name: 'Ottilie', text: 'Ottilie has worked with real purpose throughout this long term.' }];
     expect(ids('Barney has worked with real purpose throughout this long term. He should rest.', { ...ctx, limit: { unit: 'chars', max: 500 }, others })).toContain('repeat');
   });
+  it('does not block a report that mentions a classmate of the other sex', () => {
+    const c = { ...ctx, pupil: ottilie, limit: { unit: 'chars' as const, max: 500 } };
+    expect(ids('Ottilie lent him her notes. She should speak up.', c)).toEqual(['pronoun-mix']);
+    expect(ids('Ottilie did his best. More of that, and a target next term.', c)).toContain('pronoun');
+  });
   it('finds the last target', () => {
     expect(lastTarget('He is fine. He should plan on paper. Good luck.')).toBe('He should plan on paper.');
   });

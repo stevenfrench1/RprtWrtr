@@ -140,8 +140,13 @@ export function runChecks(text: string, ctx: CheckCtx): Issue[] {
   // Pronouns
   const he = /\b(he|him|his|himself|boy)\b/i.test(t);
   const she = /\b(she|her|hers|herself|girl)\b/i.test(t);
-  if (me.gender === 'm' && she) add('pronoun', 'error', 'Contains she/her for a pupil recorded as male');
-  if (me.gender === 'f' && he) add('pronoun', 'error', 'Contains he/him/his for a pupil recorded as female');
+  // The other pronoun alone is a mistake; alongside the pupil's own it is usually a classmate, so only ask.
+  if (me.gender === 'm' && she)
+    he ? add('pronoun-mix', 'warn', 'Also contains she/her; check it refers to someone else')
+       : add('pronoun', 'error', 'Contains she/her for a pupil recorded as male');
+  if (me.gender === 'f' && he)
+    she ? add('pronoun-mix', 'warn', 'Also contains he/him/his; check it refers to someone else')
+        : add('pronoun', 'error', 'Contains he/him/his for a pupil recorded as female');
   const ps = pronounState(me);
   if (ps === 'confirmed' && me.gender === 'x' && (he || she)) add('pronoun', 'warn', 'Contains he or she; pupil is recorded as they/them');
   if (ps === 'assumed') add('assumed', 'warn', `Pronouns (${me.gender === 'm' ? 'he' : 'she'}) were assumed from the name; confirm them above`);
