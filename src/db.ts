@@ -55,8 +55,8 @@ export async function saveSettings(patch: Partial<AppSettings>) {
   await db.settings.put({ key: 'app', value: { ...cur, ...patch } });
 }
 
-export function newCycle(name: string, date = today(), current = false): Cycle {
-  return { id: uid(), name, date, current, limits: structuredClone(DEFAULT_LIMITS) };
+export function newCycle(name: string, date = today(), current = false, limits = DEFAULT_LIMITS): Cycle {
+  return { id: uid(), name, date, current, limits: structuredClone(limits) };
 }
 
 export async function setCurrentCycle(id: string) {

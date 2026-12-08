@@ -22,6 +22,7 @@ export function ImportPage() {
   const [subject, setSubject] = useState('');
   const [cycleChoice, setCycleChoice] = useState('');
   const [newName, setNewName] = useState('');
+  const [tplId, setTplId] = useState('');
   const [mine, setMine] = useState<'all' | 'none' | 'byName'>('all');
 
   const load = (s: Sheet) => {
@@ -68,8 +69,7 @@ export function ImportPage() {
         let cycleId = cycleChoice;
         if (cycleChoice === '@column') cycleId = '';
         if (cycleChoice === '@new') {
-          const c = newCycle(newName.trim());
-          c.current = !d.cycles.length;
+          const c = newCycle(newName.trim(), undefined, !d.cycles.length, d.settings.templates.find((t) => t.id === tplId)?.limits);
           await db.cycles.add(c);
           cycleId = c.id;
         }
@@ -191,6 +191,14 @@ export function ImportPage() {
                     </select>
                   </Field>
                   {cycleChoice === '@new' && <Field label="Cycle name"><input type="text" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Summer 2026" /></Field>}
+                  {cycleChoice === '@new' && d.settings.templates.length > 0 && (
+                    <Field label="Limits template">
+                      <select value={tplId} onChange={(e) => setTplId(e.target.value)}>
+                        <option value="">No template</option>
+                        {d.settings.templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                      </select>
+                    </Field>
+                  )}
                   <Field label="Who wrote these?">
                     <select value={mine} onChange={(e) => setMine(e.target.value as typeof mine)}>
                       <option value="all">I wrote all of them</option>

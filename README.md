@@ -12,6 +12,7 @@ A report-writing desk for one teacher: subject, form tutor and housemaster repor
 - **History beside the draft**: previous reports, grade trend and last time's target for each pupil; for tutor and housemaster reports, this cycle's subject reports.
 - **Learns from edits**: when you finalise a drafted report, what you changed is kept and fed into later prompts. Review or delete these under My voice.
 - **Export to iSAMS**: a CSV or Excel file keyed on School ID with configurable headings, or a copy-one-by-one list for pasting into the iSAMS report editor.
+- **Limit templates**: named sets of length limits (for example interim or end of year) that you apply when starting a cycle, so each round matches what iSAMS enforces.
 - **Encrypted backup** to a single passphrase-protected file, and restore.
 
 ## Where the data lives

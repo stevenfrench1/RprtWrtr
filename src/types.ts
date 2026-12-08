@@ -96,7 +96,14 @@ export interface ExportCfg {
   finalOnly: boolean;
 }
 
+export interface LimitTemplate {
+  id: string;
+  name: string;
+  limits: Record<Kind, Limit>;
+}
+
 export interface AppSettings {
+  templates: LimitTemplate[];
   voice: Voice;
   hideWords: string;
   exportCfg: ExportCfg;
@@ -112,6 +119,11 @@ export const DEFAULT_LIMITS: Record<Kind, Limit> = {
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  // Starting points only; edit them to match what iSAMS enforces at your school.
+  templates: [
+    { id: 'interim', name: 'Interim (short)', limits: { subject: { unit: 'chars', max: 400 }, tutor: { unit: 'chars', max: 600 }, house: { unit: 'chars', max: 800 } } },
+    { id: 'full', name: 'End of term (full)', limits: { subject: { unit: 'chars', max: 900 }, tutor: { unit: 'chars', max: 1500 }, house: { unit: 'chars', max: 2000 } } },
+  ],
   voice: {
     teacherName: '',
     tone: ['Warm and personal', 'Formal and traditional', 'Dry wit where it suits the pupil'],
