@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { db, newCycle, saveSettings } from '../db';
 import { importReports, importRoster } from '../lib/importer';
-import { autoMap, parseFile, parseText, signature, TARGET_LABEL, toRows, type Sheet, type Target } from '../lib/isams';
+import { autoMap, classify, parseFile, parseText, signature, TARGET_LABEL, toRows, type Sheet, type Target } from '../lib/isams';
 import { imageFromClipboard, readImage, type ReadRow } from '../lib/ocr';
 import { KIND_LABEL, type Kind } from '../types';
 import { Field, Icon, Seg, useData } from '../ui';
@@ -15,10 +15,12 @@ export function ImportPage() {
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [mapping, setMapping] = useState<Record<string, Target>>({});
   const [remembered, setRemembered] = useState(false);
-  const [over, setOver] = useState(false);
   const [paste, setPaste] = useState('');
   const [error, setError] = useState('');
-  const [result, setResult] = useState('');
+  const [results, setResults] = useState<string[]>([]);
+  const setResult = (m: string) => m && setResults((r) => [...r, m]);
+  const [verdict, setVerdict] = useState('');
+  const [tpl, setTpl] = useState<Sheet | null>(null);
   const [kind, setKind] = useState<Kind>('subject');
   const [defaultSet, setDefaultSet] = useState('');
   const [subject, setSubject] = useState('');
@@ -27,23 +29,34 @@ export function ImportPage() {
   const [tplId, setTplId] = useState('');
   const [mine, setMine] = useState<'all' | 'none' | 'byName'>('all');
 
-  const load = (s: Sheet) => {
-    if (!s.headers.length || !s.rows.length) return setError('That file has no rows that could be read.');
-    const saved = d.settings.mappings[signature(s.headers)] as Record<string, Target> | undefined;
+  const open = (s: Sheet, m: Record<string, Target>, as: What, why: string, saved = false) => {
+    setTpl(null);
     setSheet(s);
-    setMapping(saved ?? autoMap(s.headers));
-    setRemembered(!!saved);
-    setError('');
-    setResult('');
-    const m = saved ?? autoMap(s.headers);
-    if (Object.values(m).includes('comment')) setWhat('reports');
+    setMapping(m);
+    setRemembered(saved);
+    setWhat(as);
+    setVerdict(why);
     setCycleChoice(Object.values(m).includes('cycle') ? '@column' : d.current?.id ?? '@new');
+  };
+  const load = (s: Sheet) => {
+    setError('');
+    if (!s.headers.length) return setError(`${s.name} has nothing in it that could be read.`);
+    const saved = d.settings.mappings[signature(s.headers)] as Record<string, Target> | undefined;
+    const m = saved ?? autoMap(s.headers);
+    const c = classify(s, m);
+    if (c.kind === 'template') {
+      setMapping(m);
+      setVerdict(c.why);
+      return setTpl(s);
+    }
+    if (!s.rows.length) return setError(`${s.name} has headings but no rows, and does not look like an upload template.`);
+    const label = { reports: 'reports', grades: 'grades for reports', roster: 'a class list', unknown: '' }[c.kind];
+    open(s, m, c.kind === 'roster' || c.kind === 'unknown' ? 'roster' : 'reports', label ? `This looks like ${label}: ${c.why}.` : `Could not tell what this is (${c.why}); match the columns below.`, !!saved);
   };
   const [shot, setShot] = useState<{ url: string; rows: ReadRow[] } | null>(null);
   const [reading, setReading] = useState<number | null>(null);
   const readShot = async (img: Blob) => {
     setError('');
-    setResult('');
     setReading(0);
     try {
       const rows = await readImage(img, setReading);
@@ -75,6 +88,24 @@ export function ImportPage() {
     document.addEventListener('paste', h);
     return () => document.removeEventListener('paste', h);
   });
+  // Take files dropped anywhere in the app, one at a time, whenever this screen is free.
+  const taking = useRef<File | null>(null);
+  const [opening, setOpening] = useState(false);
+  const idle = !sheet && !shot && !tpl && reading === null && !opening;
+  useEffect(() => {
+    const f = d.incoming[0];
+    if (!idle || !f || taking.current === f) return;
+    taking.current = f;
+    setOpening(true); // holds the queue until this file is on screen
+    d.takeIncoming();
+    onFile(f).finally(() => setOpening(false));
+  }); // eslint-disable-line
+  const useTemplate = async () => {
+    if (!tpl) return;
+    await saveSettings({ exportCfg: { ...d.settings.exportCfg, template: { name: tpl.name, headers: tpl.headers, mapping } } });
+    setResult(`${tpl.name} is now the layout for exports to iSAMS (${tpl.headers.length} columns).`);
+    setTpl(null);
+  };
   const onFile = async (f?: File) => {
     if (!f) return;
     if (f.type.startsWith('image/')) return readShot(f);
@@ -115,7 +146,7 @@ export function ImportPage() {
         msg = await importReports(rows, { kind, cycleId, defaultSubject: subject, mine, teacherName: d.settings.voice.teacherName });
       }
       await saveSettings({ mappings: { ...d.settings.mappings, [signature(sheet.headers)]: mapping } });
-      setResult(msg);
+      setResult(`${sheet.name}: ${msg}`);
       setSheet(null);
       setPaste('');
     } catch (e) {
@@ -127,15 +158,16 @@ export function ImportPage() {
     <div className="page">
       <header>
         <h1>Import from iSAMS</h1>
-        <p>Export from iSAMS as CSV or Excel and drop the file here. The app works out which column is which, shows you before anything is saved, and remembers the layout so the next import of the same export is one click.</p>
+        <p>Drop any iSAMS export or screenshot anywhere in the app. It works out what the file is and which column is which, shows you before anything is saved, and remembers the layout so the next import of the same export is one click.</p>
       </header>
 
-      {result && (
+      {results.length > 0 && (
         <div className="callout ok" style={{ marginBottom: 16 }}>
-          <b>Imported.</b> {result}{' '}
-          <a href="#" onClick={(e) => { e.preventDefault(); d.go(what === 'roster' ? 'pupils' : 'write'); }}>{what === 'roster' ? 'See pupils and sets' : 'Go to writing'}</a>
+          {results.map((r, i) => <div key={i}><b>Done.</b> {r}</div>)}
+          <a href="#" onClick={(e) => { e.preventDefault(); d.go('pupils'); }}>See pupils and sets</a> · <a href="#" onClick={(e) => { e.preventDefault(); d.go('write'); }}>Go to writing</a>
         </div>
       )}
+      {d.incoming.length > 0 && <div className="callout" style={{ marginBottom: 16 }}>{d.incoming.length} more file{d.incoming.length === 1 ? '' : 's'} waiting: {d.incoming.map((f) => f.name).join(', ')}. Each opens when you finish the one before.</div>}
       {error && <div className="callout error" style={{ marginBottom: 16 }}>{error}</div>}
 
       {reading !== null ? (
@@ -146,16 +178,46 @@ export function ImportPage() {
         </div>
       ) : shot ? (
         <ScreenshotReview url={shot.url} rows={shot.rows} onCancel={() => setShot(null)}
-          onDone={(msg) => { setShot(null); setWhat('roster'); setResult(msg); }} />
+          onDone={(msg) => { setShot(null); setResult(`Screenshot: ${msg}`); }} />
+      ) : tpl ? (
+        <div className="card stack">
+          <div className="spread">
+            <div>
+              <h2>This looks like an iSAMS upload template</h2>
+              <span className="muted small">{tpl.name}: {verdict}.</span>
+            </div>
+            <button className="btn ghost sm" onClick={() => setTpl(null)}>Discard</button>
+          </div>
+          <p className="muted small">Use it as the layout for your exports and every file the app produces will have exactly these columns, in this order. Check what each column will be filled with.</p>
+          <div>
+            <div className="maprow" style={{ borderBottom: '1px solid var(--line)' }}><h3>Column in template</h3><span /><h3>Filled with</h3><span /></div>
+            {tpl.headers.map((h, i) => (
+              <div key={h + i} className="maprow">
+                <div><code>{h}</code></div>
+                <span className="muted"><Icon name="arrow" size={14} /></span>
+                <select value={mapping[h] ?? 'ignore'} onChange={(e) => setMapping({ ...mapping, [h]: e.target.value as Target })}>
+                  {(Object.keys(TARGET_LABEL) as Target[]).map((t) => <option key={t} value={t}>{t === 'ignore' ? 'Left blank' : t === 'grade' ? 'The grade with this heading' : TARGET_LABEL[t]}</option>)}
+                </select>
+                <span />
+              </div>
+            ))}
+          </div>
+          {!Object.values(mapping).includes('comment') && <div className="callout warn">No column is set to take the report comment.</div>}
+          {!Object.values(mapping).includes('isamsId') && <div className="callout warn">No column is set to take the School ID, which iSAMS normally needs to match pupils.</div>}
+          <div className="spread">
+            {tpl.rows.length > 0
+              ? <button className="btn ghost" onClick={() => open(tpl, mapping, 'roster', `Treating ${tpl.name} as a class list.`)}>It is a class list instead ({tpl.rows.length} rows)</button>
+              : <span />}
+            <button className="btn primary" onClick={useTemplate}>Use as my export layout</button>
+          </div>
+        </div>
       ) : !sheet ? (
         <div className="stack">
-          <label className={`drop ${over ? 'over' : ''}`}
-            onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
-            onDrop={(e) => { e.preventDefault(); setOver(false); onFile(e.dataTransfer.files[0]); }}>
-            <input type="file" accept=".csv,.tsv,.txt,.xlsx,.xls,.xlsm,image/*" hidden onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ''; }} />
+          <label className="drop">
+            <input type="file" accept=".csv,.tsv,.txt,.xlsx,.xls,.xlsm,image/*" hidden onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; onFile(fs[0]); }} />
             <Icon name="down" size={22} />
-            <div style={{ fontWeight: 600, marginTop: 6 }}>Drop an iSAMS export here, or click to choose</div>
-            <div className="muted small">CSV or Excel. The file is read on this device and is not uploaded anywhere.</div>
+            <div style={{ fontWeight: 600, marginTop: 6 }}>Drop files anywhere in the app, or click to choose</div>
+            <div className="muted small">Class lists, past reports, grades, an iSAMS upload template or a screenshot; several at once is fine. Files are read on this device and are not uploaded anywhere.</div>
           </label>
           <div className="card spread">
             <div>
@@ -194,8 +256,9 @@ export function ImportPage() {
                 <h2>{sheet.name}</h2>
                 <span className="muted small">{sheet.rows.length} rows · {sheet.headers.length} columns</span>
               </div>
-              <button className="btn ghost sm" onClick={() => setSheet(null)}>Choose a different file</button>
+              <button className="btn ghost sm" onClick={() => setSheet(null)}>Skip this file</button>
             </div>
+            {verdict && <div className={`callout ${verdict.startsWith('Could not') ? 'warn' : ''}`}>{verdict} Change it below if that is wrong.</div>}
             <div className="row">
               <span className="small" style={{ fontWeight: 500 }}>This file contains</span>
               <Seg value={what} onChange={setWhat} options={[['roster', 'Class lists'], ['reports', 'Reports and grades']]} />

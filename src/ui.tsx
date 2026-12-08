@@ -16,6 +16,12 @@ export interface Data {
   go: (route: string) => void;
   toast: (msg: string) => void;
   quickNote: (pupilId?: string) => void;
+  /** Files dropped anywhere in the app, waiting for the import screen to take them one at a time. */
+  incoming: File[];
+  takeIncoming: () => void;
+  /** A backup file dropped on the app, waiting for its passphrase in Settings. */
+  restoreFile: File | null;
+  setRestoreFile: (f: File | null) => void;
 }
 
 export const DataCtx = createContext<Data>(null as unknown as Data);

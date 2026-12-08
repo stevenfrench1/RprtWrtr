@@ -17,7 +17,7 @@ export function ExportPage() {
     () => d.reports.filter((r) => r.mine && r.cycleId === cycle?.id && r.groupId && (!groupId || r.groupId === groupId) && d.groupMap.has(r.groupId)),
     [d.reports, cycle?.id, groupId, d.groupMap],
   );
-  const table = useMemo(() => buildExport(reports, d.pupilMap, d.groupMap, cfg), [reports, d.pupilMap, d.groupMap, cfg]);
+  const table = useMemo(() => buildExport(reports, d.pupilMap, d.groupMap, cfg, cycle?.name ?? ''), [reports, d.pupilMap, d.groupMap, cfg, cycle?.name]);
   const notFinal = reports.filter((r) => r.status !== 'final').length;
   const noId = reports.filter((r) => r.status === 'final' && !d.pupilMap.get(r.pupilId)?.isamsId).length;
   const slug = (t = '') => t.replace(/[^\w]+/g, '-').replace(/^-|-$/g, '');
@@ -53,6 +53,15 @@ export function ExportPage() {
 
       {mode === 'file' ? (
         <div className="stack">
+          {cfg.template ? (
+            <div className="card stack">
+              <div className="spread">
+                <h2>Layout: your iSAMS template</h2>
+                <button className="btn sm" onClick={() => set({ template: undefined })}>Stop using the template</button>
+              </div>
+              <p className="muted small">Exports follow <b>{cfg.template.name}</b> column for column. To change it, drop a different template file anywhere in the app.</p>
+            </div>
+          ) : (
           <div className="card stack">
             <h2>Layout</h2>
             <div className="grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
@@ -63,8 +72,9 @@ export function ExportPage() {
                 <label className="check small"><input type="checkbox" checked={cfg.includeGrades} onChange={(e) => set({ includeGrades: e.target.checked })} /> Include grades</label>
               </div>
             </div>
-            <p className="muted small">Set the headings to match the template your school's iSAMS import expects; the app remembers them. If your data manager has a template file, copy its headings here.</p>
+            <p className="muted small">Set the headings to match the template your school's iSAMS import expects; the app remembers them. Better still, drop the school's upload template file anywhere in the app and exports will follow it exactly.</p>
           </div>
+          )}
           <div className="tablewrap" style={{ maxHeight: 360 }}>
             <table>
               <thead><tr>{table.headers.map((h) => <th key={h}>{h}</th>)}</tr></thead>

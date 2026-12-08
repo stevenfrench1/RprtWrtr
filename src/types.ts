@@ -96,6 +96,8 @@ export interface ExportCfg {
   includeNames: boolean;
   includeGrades: boolean;
   finalOnly: boolean;
+  /** Column headings taken from the school's own iSAMS upload template; when set, exports follow it exactly. */
+  template?: { name: string; headers: string[]; mapping: Record<string, string> };
 }
 
 export interface LimitTemplate {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { db, newCycle, saveSettings, setCurrentCycle, uid, wipeAll } from '../db';
 import { makeBackup, restoreBackup } from '../lib/backup';
 import { loadDemo, removeDemo } from '../lib/demo';
@@ -10,7 +10,8 @@ export function SettingsPage() {
   const [pass, setPass] = useState('');
   const [pass2, setPass2] = useState('');
   const [rpass, setRpass] = useState('');
-  const [file, setFile] = useState<File | null>(null);
+  const [file, setFile] = useState<File | null>(d.restoreFile);
+  useEffect(() => { if (d.restoreFile) setFile(d.restoreFile); }, [d.restoreFile]);
   const [msg, setMsg] = useState('');
   const [tplId, setTplId] = useState('');
   const templates = d.settings.templates;
@@ -140,12 +141,16 @@ export function SettingsPage() {
           {pass && pass.length < 10 && <span className="muted small">At least 10 characters.</span>}
         </div>
         <div className="row" style={{ alignItems: 'flex-end', borderTop: '1px solid var(--line)', paddingTop: 12 }}>
-          <Field label="Restore from a backup file"><input type="file" accept=".rwbackup,.json" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></Field>
+          <Field label="Restore from a backup file">
+            {d.restoreFile && file === d.restoreFile
+              ? <span className="row"><span className="pill info">{file.name}</span><button className="btn ghost sm" onClick={() => { d.setRestoreFile(null); setFile(null); }}>Clear</button></span>
+              : <input type="file" accept=".rwbackup,.json" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />}
+          </Field>
           <Field label="Passphrase"><input type="password" value={rpass} onChange={(e) => setRpass(e.target.value)} /></Field>
           <button className="btn" disabled={!file || !rpass}
             onClick={async () => {
               if (!confirm('Restoring replaces everything currently in the app with the contents of the backup. Continue?')) return;
-              try { await restoreBackup(file!, rpass); setMsg(''); setRpass(''); d.toast('Backup restored'); } catch (e) { setMsg((e as Error).message); }
+              try { await restoreBackup(file!, rpass); d.setRestoreFile(null); setFile(null); setMsg(''); setRpass(''); d.toast('Backup restored'); } catch (e) { setMsg((e as Error).message); }
             }}>Restore</button>
         </div>
         {msg && <div className="callout error">{msg}</div>}

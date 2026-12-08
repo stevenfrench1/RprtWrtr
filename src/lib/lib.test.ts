@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, type Pupil } from '../types';
 import { lastTarget, runChecks, type CheckCtx } from './checks';
-import { autoMap, guessDate, parseText, splitName, toRows, buildExport } from './isams';
+import { autoMap, classify, guessDate, parseText, splitName, toRows, buildExport } from './isams';
 import { makeMasker } from './pseudo';
 import { buildPrompt, parseReply } from './prompt';
 import { learnLesson, neutralise, personalise } from './voice';
@@ -115,6 +115,26 @@ describe('iSAMS files', () => {
     const r = { id: 'r', cycleId: 'c', pupilId: '1', groupId: 'g', kind: 'subject' as const, subject: 'History', author: '', mine: true, grades: { Effort: '2' }, text: ' Fine. ', aiDraft: '', query: '', status: 'final' as const, copied: false, updatedAt: 0 };
     const out = buildExport([r, { ...r, id: 'd', pupilId: '2', status: 'draft' }], new Map(all.map((p) => [p.id, p])), new Map(), { ...DEFAULT_SETTINGS.exportCfg, includeNames: false });
     expect(out).toEqual({ headers: ['School ID', 'Effort', 'Comment'], rows: [['S1', '2', 'Fine.']] });
+  });
+});
+
+describe('recognising dropped files', () => {
+  const kind = (csv: string) => { const sh = parseText(csv); return classify(sh, autoMap(sh.headers)).kind; };
+  it('tells class lists, reports, grades and templates apart', () => {
+    expect(kind('School ID,Forename,Surname,Set Code\n1,A,B,9H2\n')).toBe('roster');
+    expect(kind('School ID,Forename,Surname,Report Cycle,Comment\n1,A,B,Lent 2026,Good term.\n')).toBe('reports');
+    expect(kind('School ID,Pupil Name,Effort Grade,Comment\n1,"B, A",2,\n')).toBe('grades');
+    expect(kind('School ID,Pupil Name,Effort Grade\n1,"B, A",2\n')).toBe('grades');
+    expect(kind('School ID,Pupil Name,Subject,Comment\n')).toBe('template');
+    expect(kind('School ID,Pupil Name,Comment\n1,"B, A",\n2,"D, C",\n')).toBe('template');
+    expect(kind('Colour,Shape\nred,round\n')).toBe('unknown');
+  });
+  it('exports to a template column for column', () => {
+    const sh = parseText('txtSchoolID,Pupil Name,Report Cycle,Effort,Internal Ref,Teacher Comment\n');
+    const mapping = { ...autoMap(sh.headers), 'Teacher Comment': 'comment', Effort: 'grade' };
+    const r = { id: 'r', cycleId: 'c', pupilId: '1', groupId: 'g', kind: 'subject' as const, subject: 'History', author: '', mine: true, grades: { Effort: '2' }, text: 'Fine.', aiDraft: '', query: '', status: 'final' as const, copied: false, updatedAt: 0 };
+    const out = buildExport([r], new Map(all.map((p) => [p.id, p])), new Map(), { ...DEFAULT_SETTINGS.exportCfg, template: { name: 't.csv', headers: sh.headers, mapping } }, 'Michaelmas 2026');
+    expect(out).toEqual({ headers: sh.headers, rows: [['S1', 'Ashcombe, Barnaby', 'Michaelmas 2026', '2', '', 'Fine.']] });
   });
 });
 

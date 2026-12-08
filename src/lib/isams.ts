@@ -72,6 +72,29 @@ export function autoMap(headers: string[]): Record<string, Target> {
   return out;
 }
 
+export type FileKind = 'reports' | 'grades' | 'roster' | 'template' | 'unknown';
+
+/** Work out what a spreadsheet is from its columns and whether they hold anything. */
+export function classify(sheet: Sheet, mapping: Record<string, Target>): { kind: FileKind; why: string } {
+  const col = (t: Target) => sheet.headers.map((h, i) => (mapping[h] === t ? i : -1)).filter((i) => i >= 0);
+  const filled = (t: Target) => sheet.rows.filter((r) => col(t).some((i) => (r[i] ?? '').trim())).length;
+  const has = (t: Target) => col(t).length > 0;
+  const who = has('isamsId') || has('fullName') || has('forename') || has('surname');
+  const comments = filled('comment');
+  const grades = filled('grade');
+  const n = sheet.rows.length;
+  if (has('comment') && comments > 0)
+    return { kind: 'reports', why: `report text in ${comments} of ${n} rows${has('cycle') ? ', with a cycle column' : ''}` };
+  if (has('comment') && who)
+    return grades > 0
+      ? { kind: 'grades', why: `grades in ${grades} rows and an empty comment column` }
+      : { kind: 'template', why: n ? `${n} rows with an empty comment column` : 'column headings with no rows' };
+  if (!n && (who || has('comment'))) return { kind: 'template', why: 'column headings with no rows' };
+  if (who && grades > 0) return { kind: 'grades', why: `grades in ${grades} rows` };
+  if (who) return { kind: 'roster', why: `${n} pupils${has('set') ? ' with a set column' : ''} and no report text` };
+  return { kind: 'unknown', why: 'no pupil name or School ID column could be found' };
+}
+
 export const signature = (headers: string[]) => headers.map(squash).join('|');
 
 export interface Sheet {
@@ -185,25 +208,53 @@ export function buildExport(
   pupils: Map<string, Pupil>,
   groups: Map<string, Group>,
   cfg: ExportCfg,
+  cycleName = '',
 ): { headers: string[]; rows: string[][] } {
-  const list = reports.filter((r) => (cfg.finalOnly ? r.status === 'final' : r.text.trim()));
-  const gradeKeys = cfg.includeGrades ? [...new Set(list.flatMap((r) => Object.keys(r.grades)))] : [];
+  const list = reports
+    .filter((r) => (cfg.finalOnly ? r.status === 'final' : r.text.trim()))
+    .map((r) => ({ r, p: pupils.get(r.pupilId) }))
+    .filter((x): x is { r: Report; p: Pupil } => !!x.p)
+    .sort((a, b) => a.p.surname.localeCompare(b.p.surname) || knownAs(a.p).localeCompare(knownAs(b.p)));
+
+  if (cfg.template) {
+    // Follow the school's template column for column; anything the app does not hold is left blank.
+    const { headers, mapping } = cfg.template;
+    const cell = (h: string, r: Report, p: Pupil): string => {
+      switch (mapping[h] as Target) {
+        case 'isamsId': return p.isamsId;
+        case 'forename': return p.forename;
+        case 'preferred': return p.preferred;
+        case 'surname': return p.surname;
+        case 'fullName': return `${p.surname}, ${p.forename}`;
+        case 'gender': return p.gender === 'm' ? 'M' : p.gender === 'f' ? 'F' : '';
+        case 'year': return p.year;
+        case 'form': return p.form;
+        case 'house': return p.house;
+        case 'set': return groups.get(r.groupId)?.name ?? '';
+        case 'subject': return r.subject;
+        case 'cycle': return cycleName;
+        case 'author': return r.author;
+        case 'comment': return r.text.trim();
+        case 'grade': return r.grades[h] ?? '';
+        default: return '';
+      }
+    };
+    return { headers, rows: list.map(({ r, p }) => headers.map((h) => cell(h, r, p))) };
+  }
+
+  const gradeKeys = cfg.includeGrades ? [...new Set(list.flatMap(({ r }) => Object.keys(r.grades)))] : [];
   const headers = [
     cfg.idHeader,
     ...(cfg.includeNames ? ['Forename', 'Surname', 'Set', 'Subject'] : []),
     ...gradeKeys,
     cfg.commentHeader,
   ];
-  const rows = list
-    .map((r) => ({ r, p: pupils.get(r.pupilId) }))
-    .filter((x): x is { r: Report; p: Pupil } => !!x.p)
-    .sort((a, b) => a.p.surname.localeCompare(b.p.surname) || knownAs(a.p).localeCompare(knownAs(b.p)))
-    .map(({ r, p }) => [
-      p.isamsId,
-      ...(cfg.includeNames ? [p.forename, p.surname, groups.get(r.groupId)?.name ?? '', r.subject] : []),
-      ...gradeKeys.map((k) => r.grades[k] ?? ''),
-      r.text.trim(),
-    ]);
+  const rows = list.map(({ r, p }) => [
+    p.isamsId,
+    ...(cfg.includeNames ? [p.forename, p.surname, groups.get(r.groupId)?.name ?? '', r.subject] : []),
+    ...gradeKeys.map((k) => r.grades[k] ?? ''),
+    r.text.trim(),
+  ]);
   return { headers, rows };
 }
 

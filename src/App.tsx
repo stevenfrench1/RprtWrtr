@@ -44,6 +44,48 @@ export function App() {
   const [sel, setSel] = useState<Sel>({ cycleId: '', groupId: '', pupilId: '' });
   const [toastMsg, setToast] = useState('');
   const [noteFor, setNoteFor] = useState<string | null>(null);
+  const [incoming, setIncoming] = useState<File[]>([]);
+  const [restoreFile, setRestoreFile] = useState<File | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  // Drop a file anywhere: backups go to Settings, everything readable goes to the import screen.
+  useEffect(() => {
+    let depth = 0;
+    const files = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    const enter = (e: DragEvent) => { if (files(e)) { depth++; setDragging(true); } };
+    const leave = (e: DragEvent) => { if (files(e) && --depth <= 0) { depth = 0; setDragging(false); } };
+    const over = (e: DragEvent) => { if (files(e)) e.preventDefault(); };
+    const drop = (e: DragEvent) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setDragging(false);
+      const dropped = [...(e.dataTransfer?.files ?? [])];
+      const backup = dropped.find((f) => /\.rwbackup$/i.test(f.name));
+      const readable = dropped.filter((f) => f.type.startsWith('image/') || /\.(csv|tsv|txt|xlsx|xlsm|xls)$/i.test(f.name));
+      const other = dropped.filter((f) => f !== backup && !readable.includes(f));
+      if (other.length)
+        setToast(`Cannot read ${other.map((f) => f.name).join(', ')}. Use CSV, Excel, an image or a backup file.`);
+      if (readable.length) {
+        setIncoming((q) => [...q, ...readable]);
+        location.hash = '/import';
+      } else if (backup) {
+        setRestoreFile(backup);
+        location.hash = '/settings';
+      }
+    };
+    window.addEventListener('dragenter', enter);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('dragover', over);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragenter', enter);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('drop', drop);
+    };
+  }, []);
+  const takeIncoming = useCallback(() => setIncoming((q) => q.slice(1)), []);
 
   useEffect(() => {
     const h = () => setRoute(location.hash.slice(2) || 'home');
@@ -84,8 +126,9 @@ export function App() {
       go,
       toast: setToast,
       quickNote: (id) => setNoteFor(id ?? ''),
+      incoming, takeIncoming, restoreFile, setRestoreFile,
     };
-  }, [pupils, groups, cycles, reports, notes, lessons, stored, go]);
+  }, [pupils, groups, cycles, reports, notes, lessons, stored, go, incoming, takeIncoming, restoreFile]);
 
   if (!data) return null;
   const page = route.split('?')[0];
@@ -131,6 +174,15 @@ export function App() {
         </main>
       </div>
       {noteFor !== null && <QuickNote pupilId={noteFor} data={data} onClose={() => setNoteFor(null)} />}
+      {dragging && (
+        <div className="dropveil">
+          <div>
+            <Icon name="down" size={30} />
+            <h2>Drop to add</h2>
+            <p>Class lists, past reports, grades, an iSAMS upload template, a screenshot or a backup. The app works out which is which, and nothing leaves this device.</p>
+          </div>
+        </div>
+      )}
       {toastMsg && <div className="toast" role="status">{toastMsg}</div>}
     </DataCtx.Provider>
   );
