@@ -3,6 +3,7 @@ import type { Sel } from '../App';
 import { db, ensureReports, today, uid } from '../db';
 import { notesFor, previousReports, subjectReports } from '../lib/brief';
 import { lastTarget, measure, runChecks, worst, type Issue } from '../lib/checks';
+import { fieldsFor } from '../lib/templates';
 import { learnLesson, personalise, phraseBank } from '../lib/voice';
 import { fullName, KIND_LABEL, knownAs, type Cycle, type Group, type Pupil, type Report } from '../types';
 import { byName, copyText, Icon, Seg, useData } from '../ui';
@@ -96,6 +97,11 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
         </div>
         <span className="muted small">{done} of {rows.length} final</span>
         <div className="grow" />
+        {d.templates.some((t) => t.cycleId === cycle.id && t.sheets.some((s) => s.groupId === group.id)) && (
+          <button className="btn" onClick={() => d.go('export')} title="Fill in the iSAMS template with the reports marked final">
+            <Icon name="up" /> iSAMS file
+          </button>
+        )}
         <button className="btn primary" onClick={() => setDrafting('set')} disabled={!rows.length}>
           <Icon name="spark" /> Draft the set
         </button>
@@ -163,7 +169,7 @@ function Desk(props: { cycle: Cycle; group: Group; report: Report; pupil: Pupil;
   const timer = useRef<number>(undefined);
   const latest = useRef(text);
   const limit = cycle.limits[group.kind];
-  const m = measure(text, limit);
+  const m = measure(text.trim(), limit); // counted as iSAMS will receive it
   const notes = notesFor(d, r, cycle);
 
   const saved = useRef(r.text);
@@ -225,6 +231,9 @@ function Desk(props: { cycle: Cycle; group: Group; report: Report; pupil: Pupil;
     if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); props.move(-1); }
   };
   const setGrade = (k: string, v: string) => db.reports.update(r.id, { grades: { ...r.grades, [k]: v } });
+  // Grade columns from the iSAMS template come first, as dropdowns of the values iSAMS accepts.
+  const tfields = fieldsFor(d.templates, cycle.id, group.id).filter((f) => f.role === 'grade');
+  const gradeKeys = [...new Set([...tfields.map((f) => f.title), ...Object.keys(r.grades)])];
 
   return (
     <div className="desk" onKeyDown={keys}>
@@ -246,11 +255,27 @@ function Desk(props: { cycle: Cycle; group: Group; report: Report; pupil: Pupil;
         </div>
 
         <div className="chips" style={{ marginTop: 14 }}>
-          {Object.entries(r.grades).map(([k, v]) => (
-            <label key={k} className="chip"><span>{k}</span>
-              <input defaultValue={v} onBlur={(e) => e.target.value !== v && setGrade(k, e.target.value)} aria-label={k} />
-            </label>
-          ))}
+          {gradeKeys.map((k) => {
+            const v = r.grades[k] ?? '';
+            const f = tfields.find((x) => x.title === k);
+            if (f?.options.length) {
+              const hit = f.options.find((o) => o.toLowerCase() === v.trim().toLowerCase());
+              return (
+                <label key={k} className={`chip ${v && !hit ? 'bad' : ''}`} title={f.prompt || `One of ${f.options.join(', ')}`}><span>{k}</span>
+                  <select value={hit ?? v} onChange={(e) => setGrade(k, e.target.value)} aria-label={k}>
+                    <option value="">–</option>
+                    {v && !hit && <option value={v}>{v} (not accepted)</option>}
+                    {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
+                  </select>
+                </label>
+              );
+            }
+            return (
+              <label key={k} className="chip" title={f?.prompt || undefined}><span>{k}</span>
+                <input key={v} defaultValue={v} onBlur={(e) => e.target.value !== v && setGrade(k, e.target.value)} aria-label={k} />
+              </label>
+            );
+          })}
           <button className="btn ghost sm" onClick={() => { const k = prompt('Name of the grade (for example Effort)'); if (k?.trim()) setGrade(k.trim(), ''); }}>
             <Icon name="plus" size={13} /> Grade
           </button>
@@ -289,7 +314,9 @@ function Desk(props: { cycle: Cycle; group: Group; report: Report; pupil: Pupil;
           <textarea ref={ta} value={text} lang="en-GB" spellCheck autoFocus onChange={(e) => change(e.target.value)} onBlur={flush}
             placeholder={`Write ${knownAs(p)}'s report here, or use Draft the set for a first version in your voice.`} />
           <footer>
-            <span className={`meter ${m.over ? 'over' : ''}`}>{m.n} / {m.max} {m.unit}</span>
+            <span className={`meter ${m.over || m.under ? 'over' : ''}`} title={m.min ? `iSAMS accepts ${m.min} to ${m.max} ${m.unit}` : undefined}>
+              {m.n} / {m.min ? `${m.min}–` : ''}{m.max} {m.unit}
+            </span>
             <div className="grow" />
             <button className="btn ghost sm" onClick={props.onRedraft} title="Build a prompt to redraft this one report"><Icon name="spark" size={14} /> Redraft</button>
             <button className="btn ghost sm" disabled={!text.trim()} onClick={async () => { await copyText(text.trim()); db.reports.update(r.id, { copied: true }); d.toast('Report copied'); }}>

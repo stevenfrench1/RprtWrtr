@@ -53,7 +53,8 @@ export const wordCount = (text: string) => (text.trim().match(/\S+/g) ?? []).len
 
 export function measure(text: string, limit: Limit) {
   const n = limit.unit === 'chars' ? text.length : wordCount(text);
-  return { n, max: limit.max, over: n > limit.max, unit: limit.unit === 'chars' ? 'characters' : 'words' };
+  const min = limit.min ?? 0;
+  return { n, max: limit.max, min, over: n > limit.max, under: min > 0 && n < min, unit: limit.unit === 'chars' ? 'characters' : 'words' };
 }
 
 const norm = (s: string) =>
@@ -159,7 +160,8 @@ export function runChecks(text: string, ctx: CheckCtx): Issue[] {
   // Length
   const m = measure(t, ctx.limit);
   if (m.over) add('length', 'error', `Over the limit: ${m.n} of ${m.max} ${m.unit}`);
-  else if (m.n < m.max * 0.4) add('short', 'info', `Short for this cycle: ${m.n} of ${m.max} ${m.unit}`);
+  else if (m.under) add('length', 'error', `Under the minimum iSAMS accepts: ${m.n} of at least ${m.min} ${m.unit}`);
+  else if (!m.min && m.n < m.max * 0.4) add('short', 'info', `Short for this cycle: ${m.n} of ${m.max} ${m.unit}`);
 
   // Machine-sounding wording
   const tells = AI_TELLS.filter(([re]) => re.test(t)).map(([, label]) => label);

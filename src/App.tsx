@@ -38,6 +38,7 @@ export function App() {
   const reports = useLiveQuery(() => db.reports.toArray());
   const notes = useLiveQuery(() => db.notes.toArray());
   const lessons = useLiveQuery(() => db.lessons.toArray());
+  const templates = useLiveQuery(() => db.templates.toArray());
   const stored = useLiveQuery(async () => (await db.settings.get('app'))?.value ?? null);
 
   const [route, setRoute] = useState(() => location.hash.slice(2) || 'home');
@@ -88,7 +89,14 @@ export function App() {
   const takeIncoming = useCallback(() => setIncoming((q) => q.slice(1)), []);
 
   useEffect(() => {
-    const h = () => setRoute(location.hash.slice(2) || 'home');
+    // A link such as #/write?cycle=…&group=… opens that set.
+    const h = () => {
+      const r = location.hash.slice(2) || 'home';
+      setRoute(r);
+      const q = new URLSearchParams(r.split('?')[1] ?? '');
+      if (q.get('group') || q.get('cycle')) setSel({ cycleId: q.get('cycle') ?? '', groupId: q.get('group') ?? '', pupilId: '' });
+    };
+    h();
     window.addEventListener('hashchange', h);
     return () => window.removeEventListener('hashchange', h);
   }, []);
@@ -114,10 +122,10 @@ export function App() {
   }, []);
 
   const data = useMemo<Data | null>(() => {
-    if (!pupils || !groups || !cycles || !reports || !notes || !lessons || stored === undefined) return null;
+    if (!pupils || !groups || !cycles || !reports || !notes || !lessons || !templates || stored === undefined) return null;
     const sorted = [...cycles].sort((a, b) => b.date.localeCompare(a.date));
     return {
-      pupils, groups, cycles: sorted, reports, notes, lessons,
+      pupils, groups, cycles: sorted, reports, notes, lessons, templates,
       settings: mergeSettings(stored),
       pupilMap: new Map(pupils.map((p) => [p.id, p])),
       groupMap: new Map(groups.map((g) => [g.id, g])),
@@ -128,7 +136,7 @@ export function App() {
       quickNote: (id) => setNoteFor(id ?? ''),
       incoming, takeIncoming, restoreFile, setRestoreFile,
     };
-  }, [pupils, groups, cycles, reports, notes, lessons, stored, go, incoming, takeIncoming, restoreFile]);
+  }, [pupils, groups, cycles, reports, notes, lessons, templates, stored, go, incoming, takeIncoming, restoreFile]);
 
   if (!data) return null;
   const page = route.split('?')[0];
@@ -179,7 +187,7 @@ export function App() {
           <div>
             <Icon name="down" size={30} />
             <h2>Drop to add</h2>
-            <p>Class lists, past reports, grades, an iSAMS upload template, a screenshot or a backup. The app works out which is which, and nothing leaves this device.</p>
+            <p>Your iSAMS report template, class lists, past reports, grades, a screenshot or a backup. The app works out which is which, and nothing leaves this device.</p>
           </div>
         </div>
       )}

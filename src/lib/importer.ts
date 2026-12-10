@@ -5,7 +5,7 @@ import { applyImportedGender, assumeIfUnset } from './names';
 
 const key = (f: string, s: string) => `${f}|${s}`.toLowerCase();
 
-async function pupilIndex() {
+export async function pupilIndex() {
   const pupils = await db.pupils.toArray();
   const byId = new Map<string, Pupil>();
   const byName = new Map<string, Pupil>();

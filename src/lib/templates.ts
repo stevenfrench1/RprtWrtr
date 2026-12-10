@@ -1,0 +1,349 @@
+import { blankReport, db, newCycle, uid } from '../db';
+import {
+  DEFAULT_LIMITS,
+  type Cycle,
+  type Group,
+  type IsamsTemplate,
+  type Kind,
+  type Pupil,
+  type Report,
+  type Status,
+  type TemplateField,
+  type TemplateInfo,
+  type TemplateRow,
+  type TemplateSheet,
+} from '../types';
+import { pupilIndex } from './importer';
+import { parseGender } from './isams';
+import { pronounState } from './names';
+import { cleanText, fillTemplate, type Fill, type FillCell, type ParsedTemplate } from './xlsxTemplate';
+
+/** Same cycle, report type and teacher in iSAMS: a later download of it, not a different template. */
+export const templateKey = (i: TemplateInfo) => [i.cycleId || i.cycleName, i.reportType, i.staffCode || i.teacher].join('|').toLowerCase();
+
+const same = (a: string, b: string) => cleanText(a).replace(/\s+/g, ' ') === cleanText(b).replace(/\s+/g, ' ');
+const key = (f: string, s: string) => `${f}|${s}`.toLowerCase();
+export const rowName = (r: TemplateRow) => `${r.preferred || r.forename} ${r.surname}`.trim();
+
+export function matchCycle(info: TemplateInfo, cycles: Cycle[]): Cycle | undefined {
+  return (
+    (info.cycleId && cycles.find((c) => c.isamsId === info.cycleId)) ||
+    cycles.find((c) => c.name.trim().toLowerCase() === info.cycleName.trim().toLowerCase())
+  );
+}
+
+/** The set a sheet belongs to: the one it was saved to last time, else one with the same name and kind. */
+export function matchGroup(sheet: TemplateSheet, groups: Group[], before?: IsamsTemplate): Group | undefined {
+  const prev = before?.sheets.find((s) => s.name === sheet.name)?.groupId;
+  return (
+    (prev && groups.find((g) => g.id === prev)) ||
+    groups.find((g) => g.name.trim().toLowerCase() === sheet.group.trim().toLowerCase() && g.kind === sheet.kind) ||
+    groups.find((g) => g.name.trim().toLowerCase() === sheet.group.trim().toLowerCase())
+  );
+}
+
+export function findPupil(r: TemplateRow, pupils: Pupil[]): Pupil | undefined {
+  return (
+    (r.isamsId && pupils.find((p) => p.isamsId === r.isamsId)) ||
+    pupils.find((p) => key(p.forename, p.surname) === key(r.forename, r.surname)) ||
+    undefined
+  );
+}
+
+export interface SheetChoice {
+  groupId: string; // '' = a new set
+  name: string;
+  kind: Kind;
+  subject: string;
+}
+
+export interface Conflict {
+  id: string;
+  sheet: number;
+  row: number;
+  field: TemplateField;
+  who: string;
+  app: string;
+  file: string;
+}
+
+/** Where the file and the app both hold something for a pupil and they differ. Blank cells never count. */
+export function findConflicts(
+  parsed: ParsedTemplate,
+  choices: SheetChoice[],
+  cycleId: string | undefined,
+  pupils: Pupil[],
+  reports: Report[],
+): Conflict[] {
+  if (!cycleId) return [];
+  const out: Conflict[] = [];
+  parsed.sheets.forEach((s, si) => {
+    const groupId = choices[si]?.groupId;
+    if (!groupId) return;
+    for (const r of s.rows) {
+      const p = findPupil(r, pupils);
+      const rep = p && reports.find((x) => x.mine && x.cycleId === cycleId && x.groupId === groupId && x.pupilId === p.id);
+      if (!rep) continue;
+      for (const f of s.fields) {
+        const file = cleanText(r.values[f.col] ?? '');
+        const app = f.role === 'comment' ? rep.text.trim() : (rep.grades[f.title] ?? '').trim();
+        if (file && app && !same(file, app))
+          out.push({ id: `${si}|${r.row}|${f.col}`, sheet: si, row: r.row, field: f, who: rowName(r), app, file });
+      }
+    }
+  });
+  return out;
+}
+
+export interface SaveChoices {
+  sheets: SheetChoice[];
+  pronouns: 'guess' | 'm' | 'f';
+  /** Conflicts settled in the file's favour; every other conflict keeps the app's text. */
+  useFile: Set<string>;
+  makeCurrent: boolean;
+}
+
+/**
+ * Save a template the teacher has checked: the cycle with iSAMS's length rules, the
+ * pupils, a set for each sheet, a report for every pupil, anything the file already
+ * held, and the file itself for the export to fill in.
+ */
+export async function saveTemplate(parsed: ParsedTemplate, fileName: string, bytes: ArrayBuffer, ch: SaveChoices, teacherName: string) {
+  const { info } = parsed;
+  const tKey = templateKey(info);
+  const tables = [db.pupils, db.groups, db.cycles, db.reports, db.templates];
+  return db.transaction('rw', tables, async () => {
+    const before = (await db.templates.where('key').equals(tKey).toArray())[0];
+
+    // The cycle, with the template's length rules for each kind of report it carries.
+    const cycles = await db.cycles.toArray();
+    let cycle = matchCycle(info, cycles);
+    const fresh = !cycle;
+    if (!cycle) cycle = newCycle(info.cycleName || fileName, info.end || undefined, false, DEFAULT_LIMITS);
+    cycle.isamsId = info.cycleId || cycle.isamsId;
+    if (info.end && fresh) cycle.date = info.end;
+    parsed.sheets.forEach((s, i) => {
+      const f = s.fields.find((x) => x.role === 'comment');
+      if (f && (f.max || f.min)) {
+        const kind = ch.sheets[i]?.kind ?? s.kind;
+        cycle!.limits = { ...cycle!.limits, [kind]: { unit: 'chars', max: f.max || cycle!.limits[kind].max, ...(f.min ? { min: f.min } : {}) } };
+      }
+    });
+    if (ch.makeCurrent) {
+      await db.cycles.bulkPut(cycles.filter((c) => c.id !== cycle!.id && c.current).map((c) => ({ ...c, current: false })));
+      cycle.current = true;
+    }
+    await db.cycles.put(cycle);
+
+    // Pupils, with one pronoun choice for the whole file where iSAMS gave none.
+    const idx = await pupilIndex();
+    const resolved = parsed.sheets.map((s) =>
+      s.rows.map((r) =>
+        idx.resolve({
+          isamsId: r.isamsId, forename: r.forename, preferred: r.preferred, surname: r.surname,
+          gender: parseGender(r.gender), year: r.year, form: r.form, house: r.house,
+          set: '', subject: '', cycle: '', author: '', comment: '', grades: {},
+        }),
+      ),
+    );
+    if (ch.pronouns !== 'guess')
+      for (const p of resolved.flat())
+        if (pronounState(p) !== 'confirmed') {
+          p.gender = ch.pronouns;
+          p.genderSrc = 'confirmed';
+        }
+    await idx.flush();
+    const counts = idx.counts();
+
+    // Keep the newest download as the file to fill: iSAMS checks the versions it carries.
+    const older = !!(before && before.info.downloaded && info.downloaded && info.downloaded < before.info.downloaded);
+
+    // A set for each sheet, holding exactly the pupils iSAMS expects reports for.
+    const groups = await db.groups.toArray();
+    const sheets: TemplateSheet[] = [];
+    let taken = 0;
+    for (const [i, s] of parsed.sheets.entries()) {
+      const c = ch.sheets[i];
+      let g = c?.groupId ? groups.find((x) => x.id === c.groupId) : undefined;
+      if (!g) {
+        g = { id: uid(), name: c?.name.trim() || s.group, kind: c?.kind ?? s.kind, subject: c?.subject.trim() ?? s.subject, pupilIds: [] };
+        groups.push(g);
+      } else {
+        g.kind = c.kind;
+        if (c.kind === 'subject' && c.subject.trim()) g.subject = c.subject.trim();
+      }
+      // An older download may lack pupils added since, so it only adds to the set.
+      g.pupilIds = [...new Set([...(older ? g.pupilIds : []), ...resolved[i].map((p) => p.id)])];
+      await db.groups.put(g);
+
+      // A report for every pupil; what the file holds fills gaps, and replaces the app's text only where chosen.
+      const existing = (await db.reports.where('cycleId').equals(cycle.id).toArray()).filter((r) => r.mine && r.groupId === g!.id);
+      const reps: Report[] = [];
+      for (const [j, r] of s.rows.entries()) {
+        const p = resolved[i][j];
+        const rep = existing.find((x) => x.pupilId === p.id) ?? blankReport(cycle.id, p.id, g, teacherName);
+        for (const f of s.fields) {
+          const file = cleanText(r.values[f.col] ?? '');
+          const conflict = `${i}|${r.row}|${f.col}`;
+          if (f.role === 'comment') {
+            if (!file || same(file, rep.text)) continue;
+            if (!rep.text.trim() || ch.useFile.has(conflict)) {
+              rep.text = file;
+              rep.status = 'draft';
+              rep.copied = false;
+              taken++;
+            }
+          } else {
+            const app = rep.grades[f.title] ?? '';
+            if (file && (!app.trim() || ch.useFile.has(conflict))) rep.grades = { ...rep.grades, [f.title]: file };
+            else if (!(f.title in rep.grades)) rep.grades = { ...rep.grades, [f.title]: '' };
+          }
+        }
+        rep.updatedAt = Date.now();
+        reps.push(rep);
+      }
+      await db.reports.bulkPut(reps);
+      sheets.push({
+        ...s,
+        name: s.name,
+        group: g.name,
+        kind: g.kind,
+        subject: g.subject,
+        groupId: g.id,
+        rows: s.rows.map((r, j) => ({ ...r, pupilId: resolved[i][j].id })),
+      });
+    }
+
+    // An older file's text has been offered above, but the newer file, with its own row layout, stays the one to fill.
+    const tpl: IsamsTemplate = older
+      ? { ...before!, cycleId: cycle.id }
+      : {
+          id: before?.id ?? uid(),
+          key: tKey,
+          fileName,
+          bytes,
+          info,
+          sheets,
+          cycleId: cycle.id,
+          loadedAt: Date.now(),
+          sent: before && before.info.stamp === info.stamp ? before.sent : undefined,
+        };
+    await db.templates.put(tpl);
+
+    const pupilsN = new Set(resolved.flat().map((p) => p.id)).size;
+    const msg =
+      `${pupilsN} pupil${pupilsN === 1 ? '' : 's'} in ${sheets.map((s) => s.group).join(', ')}` +
+      (counts.added ? ` (${counts.added} new to the app)` : '') +
+      ` saved under ${cycle.name}` +
+      (taken ? `; ${taken} comment${taken === 1 ? '' : 's'} from the file saved as draft${taken === 1 ? '' : 's'} to check` : '') +
+      (older ? '. This file is an older download than the one already saved, so the newer one stays as the file to fill' : '') +
+      '.';
+    return { msg, cycleId: cycle.id, groupIds: sheets.map((s) => s.groupId!), templateId: tpl.id };
+  });
+}
+
+// ---------- export ----------
+
+export interface Waiting {
+  who: string;
+  what: string;
+}
+
+export interface SheetPlan {
+  sheet: TemplateSheet;
+  total: number;
+  ready: number;
+  waiting: Waiting[];
+  problems: Waiting[];
+  cells: (FillCell & { key: string })[];
+}
+
+const statusWord: Record<Status, string> = { todo: 'not started', draft: 'in draft', final: 'final' };
+
+/** A grade as the template's dropdown spells it, or null if it is not one of them. */
+function gradeValue(f: TemplateField, v: string): string | null {
+  if (f.options.length) return f.options.find((o) => o.toLowerCase() === v.toLowerCase()) ?? null;
+  if (f.numeric) {
+    const n = Number(v);
+    if (!Number.isFinite(n) || (f.numMin !== undefined && n < f.numMin) || (f.numMax !== undefined && n > f.numMax)) return null;
+  }
+  return v;
+}
+
+/**
+ * What goes into each cell. A comment goes in only once its report is final and
+ * within the template's length rule; otherwise the cell is left as iSAMS gave it.
+ * A grade goes in whenever one is chosen and is one the template allows.
+ */
+export function planExport(t: IsamsTemplate, reports: Report[], pupils: Map<string, Pupil>): { sheets: SheetPlan[]; fills: Fill[]; changed: number } {
+  const plans: SheetPlan[] = t.sheets.map((s) => {
+    const plan: SheetPlan = { sheet: s, total: s.rows.length, ready: 0, waiting: [], problems: [], cells: [] };
+    for (const r of s.rows) {
+      const who = rowName(r);
+      const p = (r.pupilId && pupils.get(r.pupilId)) || [...pupils.values()].find((x) => r.isamsId && x.isamsId === r.isamsId);
+      const rep = p && reports.find((x) => x.mine && x.cycleId === t.cycleId && x.groupId === s.groupId && x.pupilId === p.id);
+      let done = true;
+      for (const f of s.fields) {
+        const ref = `${f.col}${r.row}`;
+        const cell = (value: string, numeric = false) => plan.cells.push({ key: `${s.path}!${ref}`, ref, value, numeric });
+        if (f.role === 'comment') {
+          const text = cleanText(rep?.text ?? '');
+          if (!rep || rep.status !== 'final' || !text) {
+            done = false;
+            plan.waiting.push({ who, what: `comment ${statusWord[rep && text ? rep.status : 'todo']}` });
+          } else if (f.max && text.length > f.max) {
+            done = false;
+            plan.problems.push({ who, what: `comment is ${text.length} characters; iSAMS allows ${f.max}. Left out.` });
+          } else if (f.min && text.length < f.min) {
+            done = false;
+            plan.problems.push({ who, what: `comment is ${text.length} characters; iSAMS needs at least ${f.min}. Left out.` });
+          } else cell(text);
+        } else {
+          const v = (rep?.grades[f.title] ?? '').trim();
+          if (!v) {
+            if (f.required || f.options.length) {
+              done = false;
+              plan.waiting.push({ who, what: `no ${f.title}` });
+            }
+            continue;
+          }
+          const ok = gradeValue(f, v);
+          if (ok === null) {
+            done = false;
+            plan.problems.push({ who, what: `${f.title} "${v}" is not one iSAMS accepts${f.options.length ? ` (${f.options.join(', ')})` : ''}. Left out.` });
+          } else cell(ok, f.numeric);
+        }
+      }
+      if (done) plan.ready++;
+    }
+    return plan;
+  });
+  const fills = plans.filter((p) => p.cells.length).map((p) => ({ path: p.sheet.path, cells: p.cells }));
+  const sent = t.sent?.cells;
+  const changed = sent ? plans.flatMap((p) => p.cells).filter((c) => sent[c.key] !== c.value).length : 0;
+  return { sheets: plans, fills, changed };
+}
+
+export const filledName = (name: string) => `${name.replace(/\.xlsx?$/i, '').replace(/[\s-]*\(?filled\)?$/i, '')} (filled).xlsx`;
+
+/** Fill the template, hand it to the browser to save, and remember what went in. */
+export async function downloadFilled(t: IsamsTemplate, plan: ReturnType<typeof planExport>) {
+  const out = fillTemplate(new Uint8Array(t.bytes), plan.fills);
+  const blob = new Blob([out as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filledName(t.fileName);
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  await db.templates.update(t.id, { sent: { at: Date.now(), cells: Object.fromEntries(plan.fills.flatMap((f) => f.cells.map((c) => [`${f.path}!${c.ref}`, c.value]))) } });
+}
+
+/** The template field definitions for a set in a cycle, if the set came from a template. */
+export function fieldsFor(templates: IsamsTemplate[], cycleId: string, groupId: string): TemplateField[] {
+  for (const t of templates) {
+    if (t.cycleId !== cycleId) continue;
+    const s = t.sheets.find((x) => x.groupId === groupId);
+    if (s) return s.fields;
+  }
+  return [];
+}

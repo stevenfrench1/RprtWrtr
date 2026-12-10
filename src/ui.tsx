@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { AppSettings, Cycle, Group, Lesson, Note, Pupil, Report } from './types';
+import type { AppSettings, Cycle, Group, IsamsTemplate, Lesson, Note, Pupil, Report } from './types';
 
 export interface Data {
   pupils: Pupil[];
@@ -8,6 +8,8 @@ export interface Data {
   reports: Report[];
   notes: Note[];
   lessons: Lesson[];
+  /** Report templates downloaded from iSAMS, kept to be filled in for upload. */
+  templates: IsamsTemplate[];
   settings: AppSettings;
   pupilMap: Map<string, Pupil>;
   groupMap: Map<string, Group>;

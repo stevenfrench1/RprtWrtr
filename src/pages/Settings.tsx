@@ -50,6 +50,9 @@ export function SettingsPage() {
             {(Object.keys(KIND_LABEL) as Kind[]).map((k) => (
               <Field key={k} label={`${KIND_LABEL[k]} limit`}>
                 <span className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
+                  {c.limits[k].min ? (
+                    <><Commit type="number" value={String(c.limits[k].min)} onCommit={(v) => setLimit(c, k, { min: Math.max(0, Number(v) || 0) || undefined })} style={{ width: 62 }} /><span className="muted">–</span></>
+                  ) : null}
                   <Commit type="number" value={String(c.limits[k].max)} onCommit={(v) => setLimit(c, k, { max: Math.max(1, Number(v) || 1) })} style={{ width: 70 }} />
                   <select value={c.limits[k].unit} onChange={(e) => setLimit(c, k, { unit: e.target.value as 'chars' | 'words' })}>
                     <option value="chars">chars</option><option value="words">words</option>
@@ -77,6 +80,7 @@ export function SettingsPage() {
                 const n = d.reports.filter((r) => r.cycleId === c.id).length;
                 if (!confirm(`Delete "${c.name}"${n ? ` and its ${n} reports` : ''}? This cannot be undone.`)) return;
                 await db.reports.bulkDelete(d.reports.filter((r) => r.cycleId === c.id).map((r) => r.id));
+                await db.templates.bulkDelete(d.templates.filter((t) => t.cycleId === c.id).map((t) => t.id));
                 await db.cycles.delete(c.id);
               }}><Icon name="trash" size={14} /></button>
           </div>

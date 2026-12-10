@@ -7,8 +7,10 @@ import { tableSheet } from '../lib/segment';
 import { imageFromClipboard, readImage, type ReadRow } from '../lib/ocr';
 import { KIND_LABEL, type Kind } from '../types';
 import { Field, Icon, Seg, useData } from '../ui';
+import { readTemplate, type ParsedTemplate } from '../lib/xlsxTemplate';
 import { DocumentReview } from './Document';
 import { ScreenshotReview } from './Screenshot';
+import { TemplateReview } from './Template';
 
 type What = 'roster' | 'reports';
 
@@ -23,6 +25,8 @@ export function ImportPage() {
   const [results, setResults] = useState<string[]>([]);
   const [failed, setFailed] = useState<string[]>([]);
   const setResult = (m: string) => m && setResults((r) => [...r, m]);
+  const [isams, setIsams] = useState<{ name: string; bytes: ArrayBuffer; parsed: ParsedTemplate } | null>(null);
+  const [written, setWritten] = useState<{ cycleId: string; groupId: string } | null>(null);
   const [verdict, setVerdict] = useState('');
   const [tpl, setTpl] = useState<Sheet | null>(null);
   const [kind, setKind] = useState<Kind>('subject');
@@ -96,7 +100,7 @@ export function ImportPage() {
   // Take files dropped anywhere in the app, one at a time, whenever this screen is free.
   const taking = useRef<File | null>(null);
   const [opening, setOpening] = useState(false);
-  const idle = !sheet && !shot && !tpl && !doc && reading === null && !opening;
+  const idle = !sheet && !shot && !tpl && !doc && !isams && reading === null && !opening;
   useEffect(() => {
     const f = d.incoming[0];
     if (!idle || !f || taking.current === f) return;
@@ -115,6 +119,12 @@ export function ImportPage() {
     if (!f) return;
     if (f.type.startsWith('image/')) return readShot(f);
     try {
+      // The report template iSAMS hands out is read whole, every sheet, and kept for filling in.
+      if (/\.(xlsx|xlsm)$/i.test(f.name)) {
+        const bytes = await f.arrayBuffer();
+        const parsed = readTemplate(new Uint8Array(bytes));
+        if (parsed) return setIsams({ name: f.name, bytes, parsed });
+      }
       if (isDocument(f.name)) {
         const lines = await readDocument(f);
         const table = tableSheet(lines, f.name);
@@ -174,6 +184,9 @@ export function ImportPage() {
       {results.length > 0 && (
         <div className="callout ok" style={{ marginBottom: 16 }}>
           {results.map((r, i) => <div key={i}><b>Done.</b> {r}</div>)}
+          {written ? (
+            <><a href="#" onClick={(e) => { e.preventDefault(); d.go(`write?cycle=${written.cycleId}&group=${written.groupId}`); }}>Write these reports</a> · <a href="#" onClick={(e) => { e.preventDefault(); d.go('export'); }}>Export to iSAMS</a> · </>
+          ) : null}
           <a href="#" onClick={(e) => { e.preventDefault(); d.go('pupils'); }}>See pupils and sets</a> · <a href="#" onClick={(e) => { e.preventDefault(); d.go('write'); }}>Go to writing</a>
         </div>
       )}
@@ -190,6 +203,9 @@ export function ImportPage() {
       ) : shot ? (
         <ScreenshotReview url={shot.url} rows={shot.rows} onCancel={() => setShot(null)}
           onDone={(msg) => { setShot(null); setResult(`Screenshot: ${msg}`); }} />
+      ) : isams ? (
+        <TemplateReview key={isams.name} name={isams.name} bytes={isams.bytes} parsed={isams.parsed} onCancel={() => setIsams(null)}
+          onDone={(msg, where) => { setIsams(null); setWritten(where); setResult(`${isams.name}: ${msg}`); }} />
       ) : doc ? (
         <DocumentReview key={doc.name} name={doc.name} lines={doc.lines} onCancel={() => setDoc(null)}
           onDone={(msg) => { setDoc(null); setResult(`${doc.name}: ${msg}`); }} />
@@ -231,7 +247,7 @@ export function ImportPage() {
             <input type="file" accept=".csv,.tsv,.txt,.xlsx,.xls,.xlsm,.docx,.pdf,image/*" hidden onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; onFile(fs[0]); }} />
             <Icon name="down" size={22} />
             <div style={{ fontWeight: 600, marginTop: 6 }}>Drop files anywhere in the app, or click to choose</div>
-            <div className="muted small">Class lists, past reports (spreadsheet, Word or PDF), grades, an iSAMS upload template or a screenshot; several at once is fine. Files are read on this device and are not uploaded anywhere.</div>
+            <div className="muted small">The report template you download from iSAMS, class lists, past reports (spreadsheet, Word or PDF), grades or a screenshot; several at once is fine. Files are read on this device and are not uploaded anywhere.</div>
           </label>
           <div className="card spread">
             <div>
@@ -247,6 +263,10 @@ export function ImportPage() {
               <div><button className="btn" disabled={!paste.trim()} onClick={() => load(parseText(paste))}>Read pasted rows</button></div>
             </div>
           </details>
+          <div className="card stack">
+            <h2>Your iSAMS report template</h2>
+            <p className="muted small">Download the Excel template for the cycle from iSAMS and drop it here. The app reads every sheet: the pupils, the comment column and its length rule, and any grade columns with their allowed values. It saves the pupils and sets, holds your reports to the template’s limits, and when you are done fills in the same file for you to upload back to iSAMS. Dropping a later download, or a copy you edited in Excel, shows any differences for you to choose between.</p>
+          </div>
           <div className="grid mt">
             <div className="card stack">
               <h2>Class lists</h2>
