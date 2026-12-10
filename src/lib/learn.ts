@@ -1,6 +1,8 @@
 // Files of past reports, dropped anywhere: read on this device and kept as
 // examples of the teacher's writing, with nothing for the teacher to fill in.
+// Notes for the cycle being written go to the import screen instead, to be filed on each pupil.
 import { db, uid } from '../db';
+import { pastNotes } from './brief';
 import type { Sample } from '../types';
 import { readDocument } from './docs';
 import { looksLikeProse, readNotes, readSamples, sampleKey, textLines, type SampleDraft } from './samples';
@@ -9,7 +11,7 @@ import { looksLikeNotes, tableSheet } from './segment';
 export interface Learned {
   /** Per file: reports added (or, for a file of notes, pupils' notes), and how many were already here. */
   files: { source: string; batch: string; added: number; had: number; role?: 'notes' }[];
-  /** Files that are not past reports of the teacher's own, for the import screen. */
+  /** Files that are not past reports of the teacher's own, for the import screen: this cycle's notes among them. */
   toImport: File[];
   failed: string[];
 }
@@ -65,10 +67,16 @@ export async function learnFiles(files: File[], teacherName: string): Promise<Le
   const per: { source: string; drafts: SampleDraft[] }[] = [];
   const toImport: File[] = [];
   const failed: string[] = [];
+  const cycles = await db.cycles.toArray();
   for (const f of files) {
     try {
-      // A file of notes on each pupil, in whatever layout: kept to sit beside the reports written from it.
+      // A file of notes on each pupil, in whatever layout. Notes for this cycle are checked on the import screen
+      // and filed on each pupil, so they reach this cycle's drafts; older ones sit beside the reports written from them.
       const notes = looksLikeNotes(f.name);
+      if (notes && !pastNotes(f.name, cycles)) {
+        toImport.push(f);
+        continue;
+      }
       let lines;
       if (/\.(txt|md)$/i.test(f.name)) {
         const text = await f.text();
@@ -108,7 +116,7 @@ export async function learnFiles(files: File[], teacherName: string): Promise<Le
 }
 
 /** Notes kept as text: a row per line, split into cells where it is tab-separated. */
-const tabbedLines = (text: string) =>
+export const tabbedLines = (text: string) =>
   text.includes('\t')
     ? text.split(/\r?\n/).filter((l) => l.trim()).map((l) => ({ text: l.replace(/\t+/g, ' ').trim(), cells: l.split('\t').map((c) => c.trim()) }))
     : textLines(text);
