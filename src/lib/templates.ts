@@ -413,7 +413,17 @@ export interface SheetPlan {
   ready: number;
   waiting: Waiting[];
   problems: Waiting[];
-  cells: (FillCell & { key: string })[];
+  cells: (FillCell & { key: string; who: string })[];
+}
+
+/**
+ * How many of a file's pupils iSAMS already held a report for when the file was downloaded,
+ * from its hidden report IDs. Null for a file without them (or one saved before the app read them).
+ */
+export function heldInIsams(t: Pick<IsamsTemplate, 'sheets'>): { held: number; rows: number } | null {
+  const rows = t.sheets.flatMap((s) => s.rows);
+  if (!rows.length || rows.every((r) => r.store === undefined)) return null;
+  return { held: rows.filter((r) => !!r.store?.trim()).length, rows: rows.length };
 }
 
 const statusWord: Record<Status, string> = { todo: 'not started', draft: 'in draft', final: 'final' };
@@ -433,7 +443,11 @@ function gradeValue(f: TemplateField, v: string): string | null {
  * within the template's length rule; otherwise the cell is left as iSAMS gave it.
  * A grade goes in whenever one is chosen and is one the template allows.
  */
-export function planExport(t: IsamsTemplate, reports: Report[], pupils: Map<string, Pupil>): { sheets: SheetPlan[]; fills: Fill[]; changed: number } {
+export function planExport(
+  t: IsamsTemplate,
+  reports: Report[],
+  pupils: Map<string, Pupil>,
+): { sheets: SheetPlan[]; fills: Fill[]; changed: number; changedWho: string[] } {
   const plans: SheetPlan[] = t.sheets.map((s) => {
     const plan: SheetPlan = { sheet: s, total: s.rows.length, ready: 0, waiting: [], problems: [], cells: [] };
     for (const r of s.rows) {
@@ -443,7 +457,7 @@ export function planExport(t: IsamsTemplate, reports: Report[], pupils: Map<stri
       let done = true;
       for (const f of s.fields) {
         const ref = `${f.col}${r.row}`;
-        const cell = (value: string, numeric = false) => plan.cells.push({ key: `${s.path}!${ref}`, ref, value, numeric });
+        const cell = (value: string, numeric = false) => plan.cells.push({ key: `${s.path}!${ref}`, ref, value, numeric, who });
         if (f.role === 'comment') {
           const text = cleanText(rep?.text ?? '');
           if (!rep || rep.status !== 'final' || !text) {
@@ -478,8 +492,8 @@ export function planExport(t: IsamsTemplate, reports: Report[], pupils: Map<stri
   });
   const fills = plans.filter((p) => p.cells.length).map((p) => ({ path: p.sheet.path, cells: p.cells }));
   const sent = t.sent?.cells;
-  const changed = sent ? plans.flatMap((p) => p.cells).filter((c) => sent[c.key] !== c.value).length : 0;
-  return { sheets: plans, fills, changed };
+  const diff = sent ? plans.flatMap((p) => p.cells).filter((c) => sent[c.key] !== c.value) : [];
+  return { sheets: plans, fills, changed: diff.length, changedWho: [...new Set(diff.map((c) => c.who))] };
 }
 
 export const filledName = (name: string) => `${name.replace(/\.xlsx?$/i, '').replace(/[\s-]*\(?filled\)?$/i, '')} (filled).xlsx`;

@@ -4,7 +4,7 @@ import * as XLSX from 'xlsx';
 import type { IsamsTemplate, Pupil, Report } from '../types';
 import { dumpJson, parseDump } from './backup';
 import { runChecks } from './checks';
-import { filledName, findConflicts, planExport, templateKey } from './templates';
+import { filledName, findConflicts, heldInIsams, planExport, templateKey } from './templates';
 import { fillTemplate, readTemplate } from './xlsxTemplate';
 
 // A workbook laid out the way iSAMS lays out its report template, with fictional pupils.
@@ -99,6 +99,17 @@ describe('iSAMS report template', () => {
     expect(s.rows[2].values.H).toBe('Hugo has had a settled term.');
   });
 
+  it('reads the report ID and version iSAMS put on each row, and how many reports it already held', () => {
+    const s = readTemplate(fakeTemplate())!.sheets[0];
+    expect(s.rows.map((r) => [r.store, r.version])).toEqual([['900001', '1'], ['', ''], ['', '']]);
+    // They are iSAMS's bookkeeping, never fields to fill.
+    expect(s.fields.map((f) => f.col)).toEqual(['H']);
+    expect(heldInIsams({ sheets: [s] })).toEqual({ held: 1, rows: 3 });
+    // A template saved before the app read them says nothing either way.
+    const old = { ...s, rows: s.rows.map(({ store: _s, version: _v, ...r }) => r) };
+    expect(heldInIsams({ sheets: [old] })).toBeNull();
+  });
+
   it('reads grade columns with their dropdown values, inline or from another sheet', () => {
     const s = readTemplate(fakeTemplate({ grades: true }))!.sheets[0];
     expect(s.fields.map((f) => [f.col, f.role, f.options.join('')])).toEqual([['H', 'comment', ''], ['I', 'grade', 'ABCD'], ['J', 'grade', '123']]);
@@ -175,8 +186,14 @@ describe('iSAMS report template', () => {
     expect(s.problems.map((w) => w.who)).toEqual(['Felix Brierley', 'Hugo Castell']);
     expect(s.problems[1].what).toMatch(/needs at least 300/);
     expect(plan.changed).toBe(0);
+    expect(plan.changedWho).toEqual([]);
     const sent = { ...t, sent: { at: 1, cells: { [`${SHEET}!H7`]: 'older text', [`${SHEET}!I7`]: 'B' } } };
     expect(planExport(sent, reports, pupils).changed).toBe(2);
+    expect(planExport(sent, reports, pupils).changedWho).toEqual(['Toby Ashdown']);
+    // A report that has become ready since the last download counts as changed too.
+    reports[2] = { ...reports[2], text: text(420, 'Hugo'), grades: { Effort: 'A', Attainment: '1' } };
+    const again = { ...t, sent: { at: 1, cells: Object.fromEntries(plan.fills.flatMap((f) => f.cells.map((c) => [`${f.path}!${c.ref}`, c.value]))) } };
+    expect(planExport(again, reports, pupils).changedWho).toEqual(['Hugo Castell']);
     expect(filledName('report-4.xlsx')).toBe('report-4 (filled).xlsx');
     expect(filledName('report-4 (filled).xlsx')).toBe('report-4 (filled).xlsx');
   });
