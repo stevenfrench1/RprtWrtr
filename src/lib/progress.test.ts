@@ -4,7 +4,7 @@ import type { Data } from '../ui';
 import { earlierReports, lastTargetFor, makeBrief, previousReports, reviewOf } from './brief';
 import { runChecks } from './checks';
 import { buildPrompt } from './prompt';
-import { compareGrade, describeGrades, gradeChanges, gradeRank, numberHeadings, sameSubject, subjectKey, targetOf } from './progress';
+import { compareGrade, describeGrades, gradeChanges, gradeRank, numberHeadings, sameSubject, scalesWithDefaults, subjectKey, targetOf } from './progress';
 
 const pupil = (id: string, forename: string, surname: string, gender: Pupil['gender']): Pupil => ({
   id, isamsId: `S${id}`, forename, preferred: '', surname, gender, genderSrc: 'confirmed', year: '9', form: '', house: '',
@@ -28,6 +28,7 @@ const report = (over: Partial<Report>): Report => ({
 const data = (reports: Report[], extra: Partial<Data> = {}): Data => ({
   pupils: [ada, tom], groups: [], cycles: [autumn, summer, lent], reports, notes: [], lessons: [], templates: [],
   settings: DEFAULT_SETTINGS,
+  scales: scalesWithDefaults(reports, (extra.settings ?? DEFAULT_SETTINGS).gradeScales),
   pupilMap: new Map([ada, tom].map((p) => [p.id, p])), groupMap: new Map(),
   cycleMap: new Map([autumn, summer, lent].map((c) => [c.id, c])),
   current: autumn, go: () => {}, toast: () => {}, quickNote: () => {},
@@ -73,6 +74,16 @@ describe('grade direction', () => {
   it('lists only the headings graded in plain numbers', () => {
     expect(numberHeadings([{ grades: { Attainment: 'B', Effort: '2' } }, { grades: { Effort: '3', Exam: '64%' } }])).toEqual(['Effort']);
   });
+  it('reads the school\'s 1 to 5 grades as 1 best unless told otherwise, and leaves other numbers alone', () => {
+    const reports: { grades: Record<string, string> }[] = [
+      { grades: { Attainment: 'B', Effort: '2' } },
+      { grades: { attainment: '3', Preparation: '1', Predicted: '7' } },
+      { grades: { Predicted: '4', Behaviour: '5' } },
+    ];
+    expect(scalesWithDefaults(reports, {})).toEqual({ effort: 'lower', attainment: 'lower', preparation: 'lower', behaviour: 'lower' });
+    expect(scalesWithDefaults(reports, { behaviour: 'higher', predicted: 'higher' })).toMatchObject({ behaviour: 'higher', predicted: 'higher', effort: 'lower' });
+    expect(compareGrade('2', '3', scalesWithDefaults(reports, {}).preparation)).toBe('up');
+  });
 });
 
 describe('targets', () => {
@@ -116,7 +127,7 @@ describe('targets', () => {
     expect(prompt).toContain('Earlier report by another teacher (Summer 2026)');
     expect(prompt).not.toMatch(/Ada|Lovelace|Mr X/);
   });
-  it('leaves the scale out of the prompt until the teacher has set it', () => {
+  it('says nothing about which way a grade runs when no scale is known', () => {
     const { prompt } = buildPrompt({
       kind: 'subject', subject: 'Maths', cycleName: 'Michaelmas 2026', limit: autumn.limits.subject,
       voice: DEFAULT_SETTINGS.voice, fingerprint: [], exemplars: [], lessons: [], briefs: [makeBrief(d, now, autumn)], everyone: [ada, tom], hideWords: '',

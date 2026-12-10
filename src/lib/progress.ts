@@ -1,5 +1,6 @@
 import type { GradeScale, Report } from '../types';
 import { lastTarget } from './checks';
+import { SCALE } from './grades';
 
 /*
  * Progress between reports: which earlier report a new one follows on from,
@@ -155,22 +156,35 @@ export function describeGrades(now: Record<string, string>, before: Record<strin
     .join('; ');
 }
 
-/** Headings whose grades are plain numbers, so the app needs telling which way they run. */
-export function numberHeadings(reports: Pick<Report, 'grades'>[]): string[] {
-  const seen = new Map<string, { name: string; numbers: number; other: number }>();
+/** Every heading given as a plain number somewhere, with whether all its numbers sit on the school's 1 to 5 scale. */
+function numbered(reports: Pick<Report, 'grades'>[]) {
+  const seen = new Map<string, { name: string; onScale: boolean }>();
   for (const r of reports)
     for (const [k, v] of Object.entries(r.grades)) {
-      if (!v?.trim()) continue;
+      if (!v?.trim() || !isNumberGrade(v)) continue;
       const id = k.trim().toLowerCase();
-      const s = seen.get(id) ?? { name: k.trim(), numbers: 0, other: 0 };
-      if (isNumberGrade(v)) s.numbers++;
-      else s.other++;
+      const n = Number(v.trim());
+      const s = seen.get(id) ?? { name: k.trim(), onScale: true };
+      s.onScale &&= Number.isInteger(n) && n >= SCALE.best && n <= SCALE.worst;
       seen.set(id, s);
     }
-  return [...seen.values()]
-    .filter((s) => s.numbers > 0 && s.numbers >= s.other)
-    .map((s) => s.name)
-    .sort((a, b) => a.localeCompare(b));
+  return seen;
+}
+
+/** Headings graded in plain numbers somewhere, so the app needs to know which way they run. */
+export function numberHeadings(reports: Pick<Report, 'grades'>[]): string[] {
+  return [...numbered(reports).values()].map((s) => s.name).sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Which way each numbered heading runs: as the teacher set it, or else, where every number
+ * under it lies between 1 and 5, the school's own way, 1 best. Headings with other numbers
+ * (GCSE 9 to 1, marks) are left unset rather than read the wrong way round.
+ */
+export function scalesWithDefaults(reports: Pick<Report, 'grades'>[], set: Record<string, GradeScale>): Record<string, GradeScale> {
+  const out: Record<string, GradeScale> = {};
+  for (const [id, s] of numbered(reports)) if (s.onScale) out[id] = 'lower';
+  return { ...out, ...set };
 }
 
 /** How a heading runs, in words for the drafting prompt. */

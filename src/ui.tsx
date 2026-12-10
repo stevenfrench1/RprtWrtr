@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Dir } from './lib/progress';
-import { VERDICT_LABEL, type AppSettings, type Cycle, type Group, type IsamsTemplate, type Lesson, type Note, type Pupil, type Report, type Verdict } from './types';
+import { VERDICT_LABEL, type AppSettings, type Cycle, type GradeScale, type Group, type IsamsTemplate, type Lesson, type Note, type Pupil, type Report, type Verdict } from './types';
 
 export interface Data {
   pupils: Pupil[];
@@ -12,6 +12,8 @@ export interface Data {
   /** Report templates downloaded from iSAMS, kept to be filled in for upload. */
   templates: IsamsTemplate[];
   settings: AppSettings;
+  /** Which way each numbered grade heading runs: the teacher's settings, with 1 best by default on the 1 to 5 scale. */
+  scales: Record<string, GradeScale>;
   pupilMap: Map<string, Pupil>;
   groupMap: Map<string, Group>;
   cycleMap: Map<string, Cycle>;

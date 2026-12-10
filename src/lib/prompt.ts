@@ -1,6 +1,6 @@
 import { rule, type GradeScale, type Kind, type Limit, type Note, type Pupil, type Verdict, type Voice } from '../types';
 import { AI_TELLS } from './checks';
-import { describeGrades, scaleFor, scaleWords } from './progress';
+import { describeGrades, isNumberGrade, scaleFor, scaleWords } from './progress';
 import { makeMasker, pronouns, type Masker } from './pseudo';
 
 export interface PupilBrief {
@@ -147,11 +147,12 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
   );
   if (r.guidance.trim()) L.push('<this_round>', `What the school wants from these reports this time: ${masker.mask(r.guidance.trim())}`, '</this_round>', '');
 
-  // Say which way numeric headings run, for the headings in this batch the teacher has set.
-  const headings = new Set(
-    input.briefs.flatMap((b) => [b.grades, b.before ?? {}, ...b.previous.map((x) => x.grades), ...b.others.flatMap((o) => [o.grades, o.before ?? {}])].flatMap((g) => Object.keys(g))),
-  );
-  const legend = [...new Map([...headings].map((k) => [k.trim().toLowerCase(), k.trim()])).values()]
+  // Say which way numbered headings run, for those this batch actually gives as numbers.
+  const numbered = new Map<string, string>();
+  for (const b of input.briefs)
+    for (const g of [b.grades, b.before ?? {}, ...b.previous.map((x) => x.grades), ...b.others.flatMap((o) => [o.grades, o.before ?? {}])])
+      for (const [k, v] of Object.entries(g)) if (v && isNumberGrade(v)) numbered.set(k.trim().toLowerCase(), k.trim());
+  const legend = [...numbered.values()]
     .filter((k) => scaleFor(input.scales, k))
     .map((k) => scaleWords(k, scaleFor(input.scales, k)!));
   if (legend.length) L.push(`How to read the grades. ${legend.join('. ')}.`, '');

@@ -69,7 +69,7 @@ const sheetReports = (d: Pick<Data, 'reports'>, pupilId: string, cycleId: string
 function movedSince(d: Data, r: Report, cycle: Cycle): string[] {
   return sheetReports(d, r.pupilId, r.cycleId).flatMap((x) => {
     const before = gradesBefore(d, x, cycle);
-    const moved = before ? gradeChanges(x.grades, before.grades, d.settings.gradeScales).filter((c) => c.dir !== 'same') : [];
+    const moved = before ? gradeChanges(x.grades, before.grades, d.scales).filter((c) => c.dir !== 'same') : [];
     return moved.length ? [`${x.subject || 'Subject'}: ${moved.map(changeWords).join(', ')}`] : [];
   });
 }
@@ -129,7 +129,7 @@ export function promptFor(d: Data, cycle: Cycle, group: Group, batch: Report[], 
     briefs: batch.map((r) => makeBrief(d, r, cycle, withCurrent)),
     everyone: d.pupils,
     hideWords: d.settings.hideWords,
-    scales: d.settings.gradeScales,
+    scales: d.scales,
     instruction,
   });
 }

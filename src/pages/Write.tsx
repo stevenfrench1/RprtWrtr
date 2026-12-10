@@ -429,7 +429,7 @@ function Checks({ issues, report }: { issues: Issue[]; report: Report }) {
 function GradeLine({ g, before }: { g: Record<string, string>; before?: Record<string, string> }) {
   const d = useData();
   const e = Object.entries(g).filter(([, v]) => v);
-  const changes = new Map(gradeChanges(g, before ?? {}, d.settings.gradeScales).map((c) => [c.key, c]));
+  const changes = new Map(gradeChanges(g, before ?? {}, d.scales).map((c) => [c.key, c]));
   return e.length ? (
     <span className="muted">
       {e.map(([k, v], i) => {
@@ -504,7 +504,7 @@ function ThenNow({ report, pupil, cycle }: { report: Report; pupil: Pupil; cycle
   const keys = [...new Set(graded.flatMap((r) => Object.keys(r.grades)))];
   const series = [...prev.slice(0, 4)].reverse();
   const before = gradesBefore(d, report, cycle);
-  const changes = new Map(gradeChanges(report.grades, before?.grades ?? {}, d.settings.gradeScales).map((c) => [c.key, c]));
+  const changes = new Map(gradeChanges(report.grades, before?.grades ?? {}, d.scales).map((c) => [c.key, c]));
   const elsewhere = d.reports
     .filter((x) => x.pupilId === pupil.id && x.text.trim() && x.id !== report.id && !prev.includes(x) && (d.cycleMap.get(x.cycleId)?.date ?? '') < cycle.date)
     .sort((a, b) => (d.cycleMap.get(b.cycleId)?.date ?? '').localeCompare(d.cycleMap.get(a.cycleId)?.date ?? ''));

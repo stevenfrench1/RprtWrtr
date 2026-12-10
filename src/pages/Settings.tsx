@@ -108,7 +108,7 @@ export function SettingsPage() {
 
       <div className="card stack mt">
         <h2>Grade scales</h2>
-        <p className="muted small">Letter grades, percentages, marks out of a total and words such as Good or Excellent are put in order automatically. Grades given as plain numbers can run either way, so say which way each heading runs: then Progress and History mark changes as up or down, and drafts are told how to read the grade. Until you do, a change is marked • and drafts are told only what the grade was.</p>
+        <p className="muted small">Letter grades, percentages, marks out of a total and words such as Good or Excellent are put in order automatically. Numbered grades follow the school's scale, 1 best and 5 weakest, wherever every number under a heading lies between 1 and 5; change any heading that runs the other way. A heading with other numbers (GCSE 9 to 1, say) is not guessed: set it here, and until then a change is marked • and drafts are told only what the grade was.</p>
         {(() => {
           const headings = numberHeadings(d.reports);
           return headings.length ? headings.map((h) => (

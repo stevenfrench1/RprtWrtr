@@ -67,7 +67,7 @@ export function GradeHistory({ pupilId }: { pupilId: string }) {
                   return (
                     <td key={c.id}>
                       {v || <span className="muted">–</span>}
-                      {v && before && <Change dir={compareGrade(v, before, scaleFor(d.settings.gradeScales, name))} before={before} />}
+                      {v && before && <Change dir={compareGrade(v, before, scaleFor(d.scales, name))} before={before} />}
                     </td>
                   );
                 })}

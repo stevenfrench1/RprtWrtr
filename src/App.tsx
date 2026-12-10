@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { db, mergeSettings, today, uid } from './db';
+import { scalesWithDefaults } from './lib/progress';
 import { Home } from './pages/Home';
 import { ImportPage } from './pages/Import';
 import { ExportPage } from './pages/Export';
@@ -128,9 +129,11 @@ export function App() {
   const data = useMemo<Data | null>(() => {
     if (!pupils || !groups || !cycles || !reports || !notes || !lessons || !templates || stored === undefined) return null;
     const sorted = [...cycles].sort((a, b) => b.date.localeCompare(a.date));
+    const settings = mergeSettings(stored);
     return {
       pupils, groups, cycles: sorted, reports, notes, lessons, templates,
-      settings: mergeSettings(stored),
+      settings,
+      scales: scalesWithDefaults(reports, settings.gradeScales),
       pupilMap: new Map(pupils.map((p) => [p.id, p])),
       groupMap: new Map(groups.map((g) => [g.id, g])),
       cycleMap: new Map(cycles.map((c) => [c.id, c])),

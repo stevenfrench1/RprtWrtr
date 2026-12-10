@@ -15,16 +15,21 @@ const gradeOf = (r: Report | undefined, key: string) =>
 export function ScaleControl({ heading }: { heading: string }) {
   const d = useData();
   const id = lc(heading);
-  const v = d.settings.gradeScales[id] ?? '';
+  const own = d.settings.gradeScales[id];
+  const v = d.scales[id] ?? '';
+  // Choosing what is already set by hand clears it, which returns the heading to the default.
   const set = (s: GradeScale | '') => {
     const next = { ...d.settings.gradeScales };
-    if (s && s !== v) next[id] = s;
+    if (s && s !== own) next[id] = s;
     else delete next[id];
     return saveSettings({ gradeScales: next });
   };
   return (
-    <Seg<GradeScale | ''> value={v} onChange={set}
-      options={[['higher', 'Higher is better'], ['lower', 'Lower is better (1 is best)']]} />
+    <span className="row" style={{ gap: 8 }}>
+      <Seg<GradeScale | ''> value={v} onChange={set}
+        options={[['higher', 'Higher is better'], ['lower', 'Lower is better (1 is best)']]} />
+      {!own && v && <span className="muted small">school default</span>}
+    </span>
   );
 }
 
@@ -180,8 +185,8 @@ function ScaleNotice({ headings }: { headings: string[] }) {
   return (
     <div className="callout warn stack" style={{ marginBottom: 14, gap: 8 }}>
       <span>
-        {headings.length === 1 ? <b>{headings[0]}</b> : <b>{headings.slice(0, -1).join(', ')} and {headings[headings.length - 1]}</b>} {headings.length === 1 ? 'is' : 'are'} graded in numbers.
-        {' '}Say which way {headings.length === 1 ? 'it runs' : 'each runs'} so that changes are marked up or down, and drafts read the grade the right way round. Until then a change is marked •.
+        {headings.length === 1 ? <b>{headings[0]}</b> : <b>{headings.slice(0, -1).join(', ')} and {headings[headings.length - 1]}</b>} {headings.length === 1 ? 'uses' : 'use'} numbers outside the school's 1 to 5 scale, so the app cannot tell which way {headings.length === 1 ? 'it runs' : 'they run'}.
+        {' '}Say which way so that changes are marked up or down, and drafts read the grade the right way round. Until then a change is marked •.
       </span>
       {headings.map((h) => (
         <div key={h} className="row"><span style={{ minWidth: 110, fontWeight: 600 }}>{h}</span><ScaleControl heading={h} /></div>
@@ -212,10 +217,10 @@ function SubjectProgress({ d, cycle, group, pupils, open }: Props) {
   const change = (row: (typeof rows)[number], key: string): { dir: Dir; before: string } | null => {
     const v = gradeOf(row.now, key);
     const before = lastValue(row.earlier, key);
-    return v && before ? { dir: compareGrade(v, before, scaleFor(d.settings.gradeScales, key)), before } : null;
+    return v && before ? { dir: compareGrade(v, before, scaleFor(d.scales, key)), before } : null;
   };
   const unset = numberHeadings(rows.flatMap((r) => [r.now, ...r.earlier]).filter((r): r is Report => !!r))
-    .filter((h) => keys.has(lc(h)) && !scaleFor(d.settings.gradeScales, h));
+    .filter((h) => keys.has(lc(h)) && !scaleFor(d.scales, h));
   const tally = [
     ...[...keys].map(([key, name]) => {
       const dirs = rows.map((r) => change(r, key)?.dir).filter((x): x is Dir => !!x);
@@ -301,7 +306,7 @@ function PastoralProgress({ d, cycle, group, pupils, open }: Props) {
           .filter(([, v]) => v?.trim())
           .map(([k, v]) => {
             const before = lastValue(earlier, lc(k));
-            return { k: k.trim(), v: v.trim(), before, dir: before ? compareGrade(v, before, scaleFor(d.settings.gradeScales, k)) : undefined };
+            return { k: k.trim(), v: v.trim(), before, dir: before ? compareGrade(v, before, scaleFor(d.scales, k)) : undefined };
           });
         return [id, grades] as const;
       }),
@@ -313,7 +318,7 @@ function PastoralProgress({ d, cycle, group, pupils, open }: Props) {
   const all = rows.flatMap((r) => [...r.cells.values()].flat());
   const unset = numberHeadings(
     d.reports.filter((x) => x.kind === 'subject' && x.cycleId === cycle.id && group.pupilIds.includes(x.pupilId)),
-  ).filter((h) => !scaleFor(d.settings.gradeScales, h));
+  ).filter((h) => !scaleFor(d.scales, h));
   const changed = all.filter((g) => g.dir && g.dir !== 'same');
   const tally = [
     changed.length > 0 && (
