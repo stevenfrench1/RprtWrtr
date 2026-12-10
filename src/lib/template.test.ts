@@ -119,7 +119,8 @@ describe('iSAMS report template', () => {
     expect(s.rows.map((r) => [r.store, r.version])).toEqual([['900001', '1'], ['', ''], ['', '']]);
     // They are iSAMS's bookkeeping, never fields to fill.
     expect(s.fields.map((f) => f.col)).toEqual(['H']);
-    expect(heldInIsams({ sheets: [s] })).toEqual({ held: 1, rows: 3 });
+    // Toby's report exists in iSAMS but has no comment yet.
+    expect(heldInIsams({ sheets: [s] })).toEqual({ held: 1, rows: 3, empty: 1 });
     // A template saved before the app read them says nothing either way.
     const old = { ...s, rows: s.rows.map(({ store: _s, version: _v, ...r }) => r) };
     expect(heldInIsams({ sheets: [old] })).toBeNull();
@@ -219,14 +220,20 @@ describe('iSAMS report template', () => {
     const parsed = readTemplate(fakeTemplate())!;
     const base: IsamsTemplate = {
       id: 't', key: templateKey(parsed.info), fileName: 'report-5.xlsx', bytes: fakeTemplate().buffer as ArrayBuffer, info: parsed.info, cycleId: 'c',
-      loadedAt: Date.parse('2026-12-10T05:45'), tracked: true,
+      loadedAt: Date.parse('2026-12-10T05:45Z'), tracked: true,
       sheets: parsed.sheets.map((s) => ({ ...s, groupId: 'g', rows: s.rows.map((r, i) => ({ ...r, pupilId: `p${i}` })) })),
     };
-    const filledAt = Date.parse('2026-12-10T07:00');
+    const filledAt = Date.parse('2026-12-10T07:00Z');
     // The first upload took Toby (row 7) and Felix (row 8).
     const spent: IsamsTemplate = { ...base, sent: { at: filledAt, cells: { [`${SHEET}!H7`]: text(420), [`${SHEET}!H8`]: text(420, 'Felix') } } };
     const legacy: IsamsTemplate = { ...base, tracked: undefined };
-    const download = (stamp: string, downloaded: string) => ({ ...parsed.info, stamp, downloaded });
+    // iSAMS writes the download time in school time, which the teacher's browser reads as its own local time.
+    const local = (utc: string) => {
+      const d = new Date(utc);
+      const p = (n: number) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+    };
+    const download = (stamp: string, utc: string) => ({ ...parsed.info, stamp, downloaded: utc && local(utc) });
 
     it('fills a download once, and not one saved before the app kept a record', () => {
       expect(uploadState(base)).toBe('ready');
@@ -235,7 +242,7 @@ describe('iSAMS report template', () => {
       expect(uploadState({ ...legacy, sent: spent.sent })).toBe('spent');
     });
 
-    it('refuses to fill a used download again unless told it never went to iSAMS', async () => {
+    it('never fills a used download again, or one that may have been used', async () => {
       const pupils = new Map<string, Pupil>([['p0', { id: 'p0', isamsId: 'P0001', forename: 'Toby', preferred: '', surname: 'Ashdown', gender: 'm', year: '', form: '', house: '' }]]);
       const report: Report = {
         id: 'r0', cycleId: 'c', pupilId: 'p0', groupId: 'g', kind: 'house', subject: '', author: '', mine: true, grades: {},
@@ -251,14 +258,20 @@ describe('iSAMS report template', () => {
       expect(uploadState(inheritedState(legacy, parsed.info))).toBe('unknown');
       expect(uploadState(inheritedState(base, parsed.info))).toBe('ready');
       // Another download, made before the filled copy went out: out of date once that is uploaded.
-      expect(inheritedState(spent, download('another', '2026-12-10T06:30'))).toEqual({ sent: spent.sent, tracked: true });
+      expect(inheritedState(spent, download('another', '2026-12-10T06:30Z'))).toEqual({ sent: spent.sent, tracked: true });
       expect(uploadState(inheritedState(spent, download('another', '')))).toBe('spent');
       // One made after it carries iSAMS's new versions.
-      expect(inheritedState(spent, download('another', '2026-12-10T07:05'))).toEqual({ tracked: true });
+      expect(inheritedState(spent, download('another', '2026-12-10T07:05Z'))).toEqual({ tracked: true });
       // Over a copy saved before the app kept a record, only a download made since then is known to be fresh.
-      expect(uploadState(inheritedState(legacy, download('another', '2026-12-10T05:39')))).toBe('unknown');
-      expect(uploadState(inheritedState(legacy, download('another', '2026-12-11T09:00')))).toBe('ready');
-      expect(Date.parse('2026-12-11T09:00')).toBeGreaterThan(TRACKED_SINCE);
+      expect(uploadState(inheritedState(legacy, download('another', '2026-12-10T05:39Z')))).toBe('unknown');
+      expect(uploadState(inheritedState(legacy, download('another', '2026-12-11T09:00Z')))).toBe('ready');
+      expect(Date.parse('2026-12-11T09:00Z')).toBeGreaterThan(TRACKED_SINCE);
+      // As on 10 December: a download iSAMS made at 08:22, after this version went live, is fresh over a copy saved
+      // before it; but after a filled copy went out at 08:24 it is not, since that upload came after it was made.
+      expect(uploadState(inheritedState(legacy, download('report-9', '2026-12-10T08:22Z')))).toBe('ready');
+      const at0824 = { ...base, sent: { at: Date.parse('2026-12-10T08:24Z'), cells: spent.sent!.cells } };
+      expect(uploadState(inheritedState(at0824, download('report-9', '2026-12-10T08:22Z')))).toBe('spent');
+      expect(uploadState(inheritedState(at0824, download('report-10', '2026-12-10T08:40Z')))).toBe('ready');
     });
 
     it('notices a newer download that shows no report for a pupil already sent', () => {
@@ -339,3 +352,4 @@ describe('iSAMS report template', () => {
     expect(new Uint8Array((back.templates[0] as { bytes: ArrayBuffer }).bytes)).toEqual(bytes);
   });
 });
+

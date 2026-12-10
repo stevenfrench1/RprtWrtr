@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { db, mergeSettings, today, uid } from './db';
 import { isProseFile, learnFiles, type Learned } from './lib/learn';
 import { scalesWithDefaults } from './lib/progress';
+import { useNewVersion } from './lib/update';
 import { Home } from './pages/Home';
 import { ImportPage } from './pages/Import';
 import { ExportPage } from './pages/Export';
@@ -57,6 +58,8 @@ export function App() {
   const [dragging, setDragging] = useState(false);
 
   const [learned, setLearned] = useState<Data['learned']>(null);
+  // A fix that goes live reaches a tab left open only once it is reloaded.
+  const newer = useNewVersion();
   const teacher = useRef('');
   teacher.current = mergeSettings(stored).voice.teacherName;
 
@@ -205,6 +208,12 @@ export function App() {
           </div>
         </nav>
         <main className="main">
+          {newer && (
+            <div className="callout warn spread" role="status" style={{ marginBottom: 16 }}>
+              <span>A newer version of RprtWrtr is live. Reload to use it; everything you have saved stays on this device.</span>
+              <button className="btn primary sm" onClick={() => location.reload()}>Reload</button>
+            </div>
+          )}
           {page === 'home' && <Home setSel={setSel} />}
           {page === 'write' && <Write sel={sel} setSel={setSel} />}
           {page === 'progress' && <ProgressPage sel={sel} setSel={setSel} />}

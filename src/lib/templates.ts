@@ -423,8 +423,13 @@ export async function saveTemplate(parsed: ParsedTemplate, fileName: string, byt
 export type UploadState = 'ready' | 'spent' | 'unknown';
 export const uploadState = (t: Pick<IsamsTemplate, 'sent' | 'tracked'>): UploadState => (t.sent ? 'spent' : t.tracked ? 'ready' : 'unknown');
 
-/** Earlier versions of the app could fill a download without keeping a record; a download iSAMS made after this time is newer than any such fill. */
-export const TRACKED_SINCE = Date.parse('2026-12-10T08:30:00Z');
+/**
+ * Versions of the app before this one went live (10 December 2026, 08:12 UTC) could fill a download without
+ * a record that marks it used up. A download iSAMS made after then is newer than any such fill. It must not
+ * be later than that: a download made after the release and called too old would send the teacher back to
+ * the used one.
+ */
+export const TRACKED_SINCE = Date.parse('2026-12-10T08:12:00Z');
 
 /** When iSAMS made the file, as a time; iSAMS writes it in school time, as the teacher's browser reads it. */
 const madeAt = (i: TemplateInfo) => (i.downloaded ? Date.parse(i.downloaded) : NaN);
@@ -480,10 +485,13 @@ export interface SheetPlan {
  * How many of a file's pupils iSAMS already held a report for when the file was downloaded,
  * from its hidden report IDs. Null for a file without them (or one saved before the app read them).
  */
-export function heldInIsams(t: Pick<IsamsTemplate, 'sheets'>): { held: number; rows: number } | null {
-  const rows = t.sheets.flatMap((s) => s.rows);
-  if (!rows.length || rows.every((r) => r.store === undefined)) return null;
-  return { held: rows.filter((r) => !!r.store?.trim()).length, rows: rows.length };
+export function heldInIsams(t: Pick<IsamsTemplate, 'sheets'>): { held: number; rows: number; empty: number } | null {
+  const rows = t.sheets.flatMap((s) => s.rows.map((r) => ({ r, col: s.fields.find((f) => f.role === 'comment')?.col })));
+  if (!rows.length || rows.every(({ r }) => r.store === undefined)) return null;
+  const held = rows.filter(({ r }) => !!r.store?.trim());
+  // A report iSAMS holds with no comment yet: made in iSAMS before any text reached it.
+  const empty = held.filter(({ r, col }) => col && !cleanText(r.values[col] ?? '')).length;
+  return { held: held.length, rows: rows.length, empty };
 }
 
 /**
@@ -608,11 +616,12 @@ export function downloadName(t: Pick<IsamsTemplate, 'fileName' | 'info'>, severa
 
 /**
  * Fill the template, hand it to the browser to save, and remember what went in. A download already filled,
- * or one that may have been, is only filled again when the teacher has said it never went to iSAMS.
+ * or one that may have been, is never filled again: a fresh download from iSAMS is always right, while a
+ * used one makes iSAMS skip every report it already holds.
  */
-export async function downloadFilled(t: IsamsTemplate, plan: ReturnType<typeof planExport>, name = filledName(t.fileName), neverUploaded = false) {
-  if (uploadState(t) !== 'ready' && !neverUploaded)
-    throw new Error('this download from iSAMS may already have been uploaded filled, so iSAMS would skip its reports. Download the template from iSAMS again and drop it here');
+export async function downloadFilled(t: IsamsTemplate, plan: ReturnType<typeof planExport>, name = filledName(t.fileName)) {
+  if (uploadState(t) !== 'ready')
+    throw new Error('this download from iSAMS has already been filled, so iSAMS would skip its reports. Download the template from iSAMS again and drop it here');
   const out = fillTemplate(new Uint8Array(t.bytes), plan.fills);
   const blob = new Blob([out as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const a = document.createElement('a');
