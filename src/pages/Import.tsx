@@ -4,7 +4,8 @@ import { importReports, importRoster } from '../lib/importer';
 import { autoMap, classify, parseFile, parseText, signature, TARGET_LABEL, toRows, type Sheet, type Target } from '../lib/isams';
 import { isDocument, readDocument, type Line } from '../lib/docs';
 import { looksLikeGradeSheet } from '../lib/grades';
-import { tableSheet } from '../lib/segment';
+import { looksLikeNotes, tableSheet } from '../lib/segment';
+import { tabbedLines } from '../lib/learn';
 import { imageFromClipboard, readImage, type ReadRow } from '../lib/ocr';
 import { KIND_LABEL, type Kind } from '../types';
 import { Field, Icon, Seg, useData } from '../ui';
@@ -126,6 +127,10 @@ export function ImportPage() {
         const parsed = readTemplate(new Uint8Array(bytes));
         if (parsed) return setIsams({ name: f.name, bytes, parsed });
       }
+      // Notes for this cycle, in Word, PDF or text: checked here, then filed on each pupil. The column matcher
+      // would take them for report comments, so they go to the document reader whatever their layout.
+      if (looksLikeNotes(f.name) && (isDocument(f.name) || /\.(txt|md)$/i.test(f.name)))
+        return setDoc({ name: f.name, lines: isDocument(f.name) ? await readDocument(f) : tabbedLines(await f.text()) });
       if (isDocument(f.name)) {
         const lines = await readDocument(f);
         const table = tableSheet(lines, f.name);
@@ -252,7 +257,7 @@ export function ImportPage() {
             <input type="file" multiple accept=".csv,.tsv,.txt,.xlsx,.xls,.xlsm,.docx,.pdf,image/*" hidden onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; if (fs.length) d.addFiles(fs); }} />
             <Icon name="down" size={22} />
             <div style={{ fontWeight: 600, marginTop: 6 }}>Drop files anywhere in the app, or click to choose</div>
-            <div className="muted small">The report template you download from iSAMS, class lists, grades, iSAMS report exports or a screenshot; several at once is fine. Old reports in Word, PDF or text go straight into My voice. Files are read on this device and are not uploaded anywhere.</div>
+            <div className="muted small">The report template you download from iSAMS, class lists, grades, iSAMS report exports or a screenshot; several at once is fine. Old reports in Word, PDF or text go straight into My voice. A file of this term's notes, with "notes" in its name, opens here for you to check before each note is filed on its pupil. Files are read on this device and are not uploaded anywhere.</div>
           </label>
           <div className="card spread">
             <div>

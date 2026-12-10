@@ -3,6 +3,8 @@ import { db, importedCycle } from '../db';
 import { importNotes, importReports } from '../lib/importer';
 import { guessDate, type Row } from '../lib/isams';
 import type { Line } from '../lib/docs';
+import { saveSamples } from '../lib/learn';
+import { fromFileName, readNotes } from '../lib/samples';
 import { looksLikeNotes, segment } from '../lib/segment';
 import { KIND_LABEL, type Kind, type Pupil } from '../types';
 import { byName, Field, useData } from '../ui';
@@ -39,10 +41,16 @@ export function DocumentReview(props: { name: string; lines: Line[]; onDone: (ms
   const [as, setAs] = useState<'reports' | 'notes'>(looksLikeNotes(props.name) ? 'notes' : 'reports');
   const notes = as === 'notes';
   const match = d.cycles.find((c) => c.name.toLowerCase() === read.cycle.toLowerCase());
-  const [cycleChoice, setCycleChoice] = useState(match?.id ?? (read.cycle ? '@new' : d.cycles.find((c) => !c.current)?.id ?? '@new'));
+  // Reports dropped in are usually old ones; notes are usually for the cycle being written, and only notes filed
+  // under it go into its drafts.
+  const cycleFor = (a: typeof as) =>
+    match?.id ?? (a === 'notes' && d.current ? d.current.id : read.cycle ? '@new' : d.cycles.find((c) => !c.current)?.id ?? '@new');
+  const [cycleChoice, setCycleChoice] = useState(() => cycleFor(as));
+  const [cyclePicked, setCyclePicked] = useState(false);
   const [newName, setNewName] = useState(read.cycle);
   const [tplId, setTplId] = useState('');
-  const [kind, setKind] = useState<Kind>('subject');
+  // "Fifth Form house notes": the file name may say whose report these are for.
+  const [kind, setKind] = useState<Kind>(() => fromFileName(props.name).kind || 'subject');
   // Where the text does not settle the subject, the one most of my reports are in is the likeliest.
   const usual = useMemo(() => {
     const subs = d.reports.filter((r) => r.mine && r.kind === 'subject' && r.subject).map((r) => r.subject);
@@ -126,6 +134,22 @@ export function DocumentReview(props: { name: string; lines: Line[]; onDone: (ms
     }
   };
 
+  // Notes from an earlier year, kept as they were before: beside the reports written from them, to learn from.
+  const keepInVoice = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const drafts = readNotes(props.lines, props.name);
+      if (!drafts.length) throw new Error('no notes on named pupils were found');
+      const [f] = await saveSamples([{ source: drafts[0].source, drafts }]);
+      props.onDone(`notes on ${f.added} pupil${f.added === 1 ? '' : 's'} kept in My voice${f.had ? ` (${f.had} already there)` : ''}, beside the reports written from them. They are not used as this term's notes.`);
+    } catch (e) {
+      setError(`Could not keep these in My voice: ${(e as Error).message}.`);
+      setBusy(false);
+    }
+  };
+  const elsewhere = notes && d.current && cycleChoice !== d.current.id;
+
   return (
     <div className="stack">
       <div className="card stack">
@@ -159,14 +183,14 @@ export function DocumentReview(props: { name: string; lines: Line[]; onDone: (ms
         <div className="card stack">
           <h2>Details</h2>
           <div className="grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-            <Field label="These are" hint={notes ? '(filed under Notes, and shown beside the report they led to)' : undefined}>
-              <select value={as} onChange={(e) => setAs(e.target.value as typeof as)}>
+            <Field label="These are" hint={notes ? '(filed on each pupil, and used in drafts for the cycle they are written for)' : undefined}>
+              <select value={as} onChange={(e) => { const a = e.target.value as typeof as; setAs(a); if (!cyclePicked) setCycleChoice(cycleFor(a)); }}>
                 <option value="reports">Reports</option>
                 <option value="notes">My notes on each pupil</option>
               </select>
             </Field>
             <Field label={notes ? 'Written for the cycle' : 'Report cycle'}>
-              <select value={cycleChoice} onChange={(e) => setCycleChoice(e.target.value)}>
+              <select value={cycleChoice} onChange={(e) => { setCycleChoice(e.target.value); setCyclePicked(true); }}>
                 {d.cycles.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 <option value="@new">A new cycle…</option>
               </select>
@@ -202,6 +226,11 @@ export function DocumentReview(props: { name: string; lines: Line[]; onDone: (ms
               </Field>
             )}
           </div>
+          {elsewhere && (
+            <div className="callout warn">
+              Only notes filed under {d.current!.name} go into its drafts. Filed under {cycleChoice === '@new' ? 'a new cycle' : d.cycleMap.get(cycleChoice)?.name}, these will not.
+            </div>
+          )}
         </div>
       )}
 
@@ -243,7 +272,10 @@ export function DocumentReview(props: { name: string; lines: Line[]; onDone: (ms
               {fresh > 0 && `${fresh} new pupil${fresh === 1 ? '' : 's'} will be added. `}
               {notes ? 'A note already on file is not added twice.' : 'An import never overwrites text you have written here.'}
             </span>
-            <button className="btn primary" disabled={busy || problems.length > 0 || !ready.length} onClick={run}>Import {ready.length} {what}{ready.length === 1 ? '' : 's'}</button>
+            <div className="row">
+              {notes && <button className="btn ghost" disabled={busy} onClick={keepInVoice} title="For notes from an earlier year: kept beside the reports written from them, not filed on pupils">Old notes: keep in My voice</button>}
+              <button className="btn primary" disabled={busy || problems.length > 0 || !ready.length} onClick={run}>Import {ready.length} {what}{ready.length === 1 ? '' : 's'}</button>
+            </div>
           </div>
         </div>
       )}

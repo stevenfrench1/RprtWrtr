@@ -3,7 +3,7 @@ import type { Data } from '../ui';
 import { analyse, chosen, gridText, type SheetRow } from './grades';
 import { buildPrompt, type PupilBrief } from './prompt';
 import { changeWords, gradeChanges, hasGrades, sameSubject, targetOf } from './progress';
-import { deName, namesByFile, pairKey, pairNotes } from './samples';
+import { deName, namesByFile, pairKey, pairNotes, termOf } from './samples';
 import { fingerprint, neutralise, pickExemplars, recurringPhrases, usualLength, type Writing } from './voice';
 
 /** Everything the teacher has written that shows their voice: past reports dropped in, and reports they finished. */
@@ -103,19 +103,37 @@ function movedSince(d: Data, r: Report, cycle: Cycle): string[] {
   });
 }
 
+/** The date of the latest cycle before this one ('' if there is none). */
+export const priorDate = (cycles: Cycle[], cycle: Cycle) => cycles.reduce((m, c) => (c.date < cycle.date && c.date > m ? c.date : m), '');
+
+/**
+ * Whether a file of notes was written for an earlier cycle than the one being written now, going by the month or
+ * term in its name ("Y9 Dec2425 Notes"). Old notes sit in My voice beside the reports written from them; notes for
+ * this cycle, or with no date in the name, are filed on each pupil so they go into this cycle's drafts.
+ */
+export function pastNotes(file: string, cycles: Cycle[]): boolean {
+  const current = cycles.find((c) => c.current) ?? [...cycles].sort((a, b) => b.date.localeCompare(a.date))[0];
+  if (!current) return true; // no cycle to file them under
+  const when = termOf(file);
+  if (!when) return false;
+  // With no earlier cycle on file, this one is taken to have begun four months before it falls due.
+  const start = priorDate(cycles, current) || new Date(Date.parse(current.date) - 120 * 864e5).toISOString().slice(0, 10);
+  return when <= start;
+}
+
 /**
  * When the pupil's last report went out before this cycle ('' if never): the latest earlier cycle that is
  * already past and holds a report on them with something in it. A cycle still to come has not gone out,
  * and one with nothing on the pupil (the demo, another year group's file) was not their report.
  */
-export function priorDate(d: Pick<Data, 'cycles' | 'reports'>, pupilId: string, cycle: Cycle, now = new Date().toISOString().slice(0, 10)) {
+export function lastReportDate(d: Pick<Data, 'cycles' | 'reports'>, pupilId: string, cycle: Cycle, now = new Date().toISOString().slice(0, 10)) {
   const theirs = new Set(d.reports.filter((x) => x.pupilId === pupilId && (x.text.trim() || hasGrades(x))).map((x) => x.cycleId));
   return d.cycles.reduce((m, c) => (theirs.has(c.id) && c.date < cycle.date && c.date < now && c.date > m ? c.date : m), '');
 }
 
 export function notesFor(d: Pick<Data, 'cycles' | 'notes' | 'reports'>, r: { pupilId: string; kind: Kind }, cycle: Cycle, now?: string) {
   // Notes since the pupil's last report, and any added beside this cycle's reports; tutor and house notes stay out of subject reports.
-  const prior = priorDate(d, r.pupilId, cycle, now);
+  const prior = lastReportDate(d, r.pupilId, cycle, now);
   return d.notes
     .filter((n) => n.pupilId === r.pupilId && (n.cycleId === cycle.id || n.date > prior) && (r.kind !== 'subject' || !/^(tutor|house)$/i.test(n.context)))
     .sort((a, b) => a.date.localeCompare(b.date));
