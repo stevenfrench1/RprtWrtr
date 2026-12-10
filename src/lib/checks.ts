@@ -1,4 +1,4 @@
-import { gradeList, knownAs, rule, type Kind, type Limit, type Pupil } from '../types';
+import { gradeList, knownAs, rule, type Kind, type Limit, type Pupil, type Report } from '../types';
 import { pronounState } from './names';
 
 export interface Issue {
@@ -240,3 +240,13 @@ export function runChecks(text: string, ctx: CheckCtx): Issue[] {
 
 export const worst = (issues: Issue[]) =>
   issues.some((i) => i.level === 'error') ? 'error' : issues.some((i) => i.level === 'warn') ? 'warn' : '';
+
+/**
+ * Drafts that can be marked final together: they have text and no red checks, the same rule
+ * as marking one final by hand. Drafts with red checks are held back; finished and blank reports are left alone.
+ */
+export function finalisable<T extends { r: Pick<Report, 'id' | 'status' | 'text'> }>(rows: T[], issues: Map<string, Issue[]>) {
+  const drafts = rows.filter((x) => x.r.status === 'draft' && x.r.text.trim());
+  const red = (x: T) => (issues.get(x.r.id) ?? []).some((i) => i.level === 'error');
+  return { ready: drafts.filter((x) => !red(x)), held: drafts.filter(red) };
+}

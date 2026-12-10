@@ -393,7 +393,7 @@ export async function saveTemplate(parsed: ParsedTemplate, fileName: string, byt
       ` saved under ${cycle.name}` +
       (others.length ? ` with the ${andList([...new Set(cycleFiles(others, cycle.id).map(fileLabel))])}, ${setSizes.length === 1 ? `${setSizes[0]} in the set` : `${setSizes.join(', ')} in the sets`} now; the Export screen fills each year group’s file separately` : '') +
       (moved ? `; ${moved} report${moved === 1 ? '' : 's'} moved over from the cycle it was saved under before` : '') +
-      (taken ? `; ${taken} comment${taken === 1 ? '' : 's'} from the file saved as draft${taken === 1 ? '' : 's'} to check` : '') +
+      (taken ? `; ${taken} comment${taken === 1 ? '' : 's'} from the file saved as draft${taken === 1 ? '' : 's'} to check, which the Write screen can mark final ${taken === 1 ? 'when it passes its checks' : 'together once they pass their checks'}` : '') +
       (older ? '. This file is an older download than the one already saved, so the newer one stays as the file to fill' : '') +
       '.';
     return { msg, cycleId: cycle.id, groupIds: sheets.map((s) => s.groupId!), templateId: tpl.id };

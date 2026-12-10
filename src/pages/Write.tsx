@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Sel } from '../App';
 import { db, ensureReports, today, uid } from '../db';
 import { gradesBefore, lastTargetFor, myWriting, notesFor, previousReports, subjectReports } from '../lib/brief';
-import { measure, runChecks, worst, type Issue } from '../lib/checks';
+import { finalisable, measure, runChecks, worst, type Issue } from '../lib/checks';
 import { gradeChanges, targetOf } from '../lib/progress';
 import { looksPast } from '../lib/setup';
 import { fileParts, fieldsFor } from '../lib/templates';
@@ -89,6 +89,22 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   const doneIn = inYear.filter((x) => x.r.status === 'final').length;
   const done = rows.filter((x) => x.r.status === 'final').length;
   const drafted = rows.filter((x) => x.r.status === 'draft').length;
+  // Drafts in view that pass their checks can be marked final in one go, as when a filled iSAMS file was dropped in.
+  const bulk = finalisable(inYear, issues);
+  const markAllFinal = async () => {
+    const n = bulk.ready.length;
+    const kept = bulk.held.length ? ` ${bulk.held.length} with red checks will stay in draft.` : '';
+    if (!confirm(`Mark ${n} draft${n === 1 ? '' : 's'} final?${kept} Any of them can be reopened.`)) return;
+    const now = Date.now();
+    await db.transaction('rw', [db.reports, db.lessons], async () => {
+      for (const { r, p } of bulk.ready) {
+        await db.reports.update(r.id, { status: 'final', updatedAt: now });
+        const lesson = learnLesson(r.aiDraft, r.text);
+        if (lesson) await db.lessons.add({ id: uid(), pupilId: p.id, date: new Date(now).toISOString(), ...lesson });
+      }
+    });
+    d.toast(`Marked ${n} final${bulk.held.length ? `; ${bulk.held.length} kept in draft for red checks` : ''}`);
+  };
   const move = (step: number) => {
     const i = inYear.findIndex((x) => x.r.id === active?.r.id);
     const next = inYear[i + step];
@@ -166,6 +182,13 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
                 </select>
               )}
               <Seg value={filter} onChange={setFilter} options={[['all', `All ${inYear.length}`], ['open', `To finish ${inYear.length - doneIn}`]]} />
+              {bulk.ready.length > 0 && (
+                <button className="btn sm" style={{ width: '100%', justifyContent: 'center' }} onClick={markAllFinal}
+                  title="Mark every draft here final that passes its checks; drafts with red checks stay as they are">
+                  <Icon name="check" size={14} /> Mark {bulk.ready.length === 1 ? 'the draft' : `${bulk.ready.length} drafts`} final
+                </button>
+              )}
+              {bulk.held.length > 0 && <span className="muted small">{bulk.held.length} draft{bulk.held.length === 1 ? ' has' : 's have'} red checks to fix first</span>}
             </div>
             {shown.map(({ r, p }, i) => {
               const w = worst(issues.get(r.id) ?? []);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, type Pupil } from '../types';
-import { lastTarget, runChecks, type CheckCtx } from './checks';
+import { finalisable, lastTarget, runChecks, type CheckCtx, type Issue } from './checks';
 import { autoMap, classify, guessDate, parseText, splitName, toRows, buildExport } from './isams';
 import { makeMasker } from './pseudo';
 import { buildPrompt, parseReply } from './prompt';
@@ -238,5 +238,20 @@ describe('class list screenshots', () => {
     const b = wordsToRows(layout([['Farrow Ottilie'], ['Voss Henrietta'], ['DE SOUZA Charlie']], [10]));
     expect(detectOrder(b)).toBe('surnameFirst');
     expect(rowsToPupils(b, 'surnameFirst').map((p) => `${p.forename} ${p.surname}`)).toEqual(['Ottilie Farrow', 'Henrietta Voss', 'Charlie De Souza']);
+  });
+});
+
+describe('marking drafts final together', () => {
+  const row = (id: string, status: 'todo' | 'draft' | 'final', text: string) => ({ r: { id, status, text } });
+  const issues = new Map<string, Issue[]>([
+    ['red', [{ id: 'length', level: 'error', msg: 'Under the minimum' }]],
+    ['amber', [{ id: 'target', level: 'warn', msg: 'No clear target' }]],
+  ]);
+
+  it('takes drafts with text and no red checks, holds back those with red checks, and leaves the rest alone', () => {
+    const rows = [row('ok', 'draft', 'Done.'), row('amber', 'draft', 'Nearly.'), row('red', 'draft', 'Too short.'), row('blank', 'draft', '  '), row('fin', 'final', 'Already.'), row('todo', 'todo', '')];
+    const { ready, held } = finalisable(rows, issues);
+    expect(ready.map((x) => x.r.id)).toEqual(['ok', 'amber']);
+    expect(held.map((x) => x.r.id)).toEqual(['red']);
   });
 });
