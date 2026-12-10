@@ -3,6 +3,7 @@ import { db, uid } from '../db';
 import { fullName, KIND_LABEL, type Kind, type Pupil } from '../types';
 import { assumeIfUnset, pronounState } from '../lib/names';
 import { byName, Commit, Dialog, Field, Icon, Seg, useData } from '../ui';
+import { AcademicPicture, GradePaste } from './Grades';
 import { PronounControl, PronounReview } from './Pronouns';
 
 export function PupilsPage() {
@@ -114,6 +115,7 @@ export function PupilsPage() {
 
 function Profile({ pupil: p, onClose }: { pupil: Pupil; onClose: () => void }) {
   const d = useData();
+  const [pasting, setPasting] = useState(false);
   const set = (patch: Partial<Pupil>) => {
     // A newly typed forename gets the same name-based assumption as an import would give it.
     const next = { ...p, ...patch };
@@ -160,6 +162,8 @@ function Profile({ pupil: p, onClose }: { pupil: Pupil; onClose: () => void }) {
           {!d.groups.length && <span className="muted small">No sets yet.</span>}
         </div>
       </div>
+      {d.current && <AcademicPicture pupil={p} cycle={d.current} onPaste={() => setPasting(true)} open />}
+      {pasting && d.current && <GradePaste pupil={p} cycle={d.current} onClose={() => setPasting(false)} />}
       <div>
         <div className="spread"><h3>Notes</h3><button className="btn sm" onClick={() => d.quickNote(p.id)}><Icon name="plus" size={13} /> Note</button></div>
         {notes.length ? <ul style={{ margin: '6px 0', paddingLeft: 18 }}>{notes.map((n) => <li key={n.id}><span className="muted small">{n.date} </span>{n.text}</li>)}</ul> : <p className="muted small">None yet.</p>}

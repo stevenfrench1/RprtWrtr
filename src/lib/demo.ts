@@ -31,6 +31,17 @@ const NOTES: string[][] = [
 
 const GRADES: [string, string][] = [['B', '2'], ['A', '1'], ['B', '2'], ['A', '1'], ['C', '3'], ['A', '1']];
 
+// Each pupil's grades in the subjects above, as on an iSAMS grade summary:
+// preparation, participation, behaviour, attainment; 1 is best, 5 the weakest.
+const SHEET: number[][][] = [
+  [[2, 2, 2, 2], [2, 1, 2, 2], [3, 3, 3, 3], [3, 2, 4, 4]],
+  [[1, 2, 1, 2], [1, 3, 1, 1], [1, 3, 1, 2], [2, 3, 2, 2]],
+  [[2, 2, 2, 3], [3, 2, 2, 3], [2, 1, 2, 2], [2, 2, 2, 3]],
+  [[1, 2, 1, 2], [1, 2, 1, 1], [1, 3, 1, 3], [1, 2, 1, 2]],
+  [[3, 2, 3, 3], [4, 2, 3, 3], [3, 2, 3, 2], [4, 2, 4, 4]],
+  [[1, 2, 1, 1], [1, 2, 1, 1], [1, 2, 1, 2], [2, 3, 2, 2]],
+];
+
 const OTHERS: [string, string][] = [
   ['Mathematics', 'has had a secure term. Algebra is now a strength and the half-term test was the best of the year so far. Presentation of working needs care; marks are being lost to arithmetic slips that a tidy layout would catch.'],
   ['English', 'writes with real personality and the autumn anthology piece was a pleasure to mark. Reading beyond the set texts remains thin, and wider reading over the holiday would do more than anything else to lift the next grade.'],
@@ -62,7 +73,7 @@ export async function loadDemo() {
     OTHERS.forEach(([subj, text], j) =>
       reports.push({
         ...base, id: uid(), cycleId: now.id, pupilId: p.id, groupId: '', kind: 'subject', subject: subj, author: 'Colleague',
-        mine: false, grades: { Attainment: 'ABBC'[(i + j) % 4], Effort: '1223'[(i + j) % 4] },
+        mine: false, grades: Object.fromEntries(['Preparation', 'Participation', 'Behaviour', 'Attainment'].map((k, n) => [k, String(SHEET[i][j][n])])),
         text: `${p.preferred || p.forename} ${text}`, status: 'final', copied: true,
       }),
     );

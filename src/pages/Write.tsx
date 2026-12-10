@@ -7,6 +7,7 @@ import { learnLesson, personalise, phraseBank } from '../lib/voice';
 import { fullName, KIND_LABEL, knownAs, type Cycle, type Group, type Pupil, type Report } from '../types';
 import { byName, copyText, Icon, Seg, useData } from '../ui';
 import { DraftDialog } from './Draft';
+import { AcademicPicture, GradePaste } from './Grades';
 import { PronounControl } from './Pronouns';
 
 type Tab = 'checks' | 'then' | 'subjects' | 'phrases';
@@ -18,6 +19,7 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   const [filter, setFilter] = useState<'all' | 'open'>('all');
   const [tab, setTab] = useState<Tab>('checks');
   const [drafting, setDrafting] = useState<'set' | 'one' | null>(null);
+  const [pasting, setPasting] = useState(false);
   const [rev, setRev] = useState(0);
 
   useEffect(() => {
@@ -73,6 +75,7 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
     if (next) setSel({ ...sel, cycleId: cycle.id, groupId: group.id, pupilId: next.p.id });
   };
   const hasSubjects = group.kind !== 'subject';
+  const hasNext = !!active && rows.findIndex((x) => x.r.id === active.r.id) < rows.length - 1;
 
   return (
     <div className="write">
@@ -121,7 +124,7 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
 
       {active ? (
         <Desk key={`${active.r.id}:${rev}`} cycle={cycle} group={group} report={active.r} pupil={active.p}
-          issues={issues.get(active.r.id) ?? []} move={move} onRedraft={() => setDrafting('one')} />
+          issues={issues.get(active.r.id) ?? []} move={move} onRedraft={() => setDrafting('one')} onPasteGrades={() => setPasting(true)} />
       ) : <div className="desk" />}
 
       <div className="panel">
@@ -146,6 +149,9 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
         )}
       </div>
 
+      {pasting && active && (
+        <GradePaste key={active.p.id} pupil={active.p} cycle={cycle} onClose={() => setPasting(false)} next={hasNext ? () => move(1) : undefined} />
+      )}
       {drafting && active && (
         <DraftDialog cycle={cycle} group={group} reports={rows.map((x) => x.r)} single={drafting === 'one' ? active.r : undefined}
           onClose={() => setDrafting(null)} onApplied={() => setRev((r) => r + 1)} />
@@ -154,7 +160,7 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   );
 }
 
-function Desk(props: { cycle: Cycle; group: Group; report: Report; pupil: Pupil; issues: Issue[]; move: (n: number) => void; onRedraft: () => void }) {
+function Desk(props: { cycle: Cycle; group: Group; report: Report; pupil: Pupil; issues: Issue[]; move: (n: number) => void; onRedraft: () => void; onPasteGrades: () => void }) {
   const d = useData();
   const { report: r, pupil: p, cycle, group } = props;
   const [text, setText] = useState(r.text);
@@ -255,6 +261,8 @@ function Desk(props: { cycle: Cycle; group: Group; report: Report; pupil: Pupil;
             <Icon name="plus" size={13} /> Grade
           </button>
         </div>
+
+        {group.kind !== 'subject' && <AcademicPicture pupil={p} cycle={cycle} report={r} onPaste={props.onPasteGrades} />}
 
         <div className="evidence">
           <div className="spread">

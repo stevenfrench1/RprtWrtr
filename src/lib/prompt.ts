@@ -9,6 +9,10 @@ export interface PupilBrief {
   previous: { cycle: string; text: string; grades: Record<string, string> }[];
   others: { subject: string; text: string; grades: Record<string, string> }[];
   current?: string;
+  /** Every subject's grades this cycle, from the pupil's iSAMS grade summary. */
+  grid?: { keys: string[]; text: string };
+  /** The academic points the teacher wants made, picked from those grades. */
+  headlines?: string[];
 }
 
 export interface PromptInput {
@@ -102,7 +106,7 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
     '<what_matters>',
     `Evidence. Everything you say about a pupil must come from what I have given you for that pupil: my notes, the grades, earlier reports${input.kind === 'subject' ? '' : ', the subject reports'}. Parents can tell at once when a report could be about anyone, so build each one around the particular incidents and details in my notes, and prefer one telling detail to three general virtues. If I have given you little for a pupil, write a shorter report and add a final line beginning "QUERY:" telling me what you would need to know; do not fill the space with generalities or invented examples.`,
     '',
-    `Honesty. Where the grades or notes show a problem, say so plainly and kindly; do not soften it into nothing or bury it under praise. The grades appear elsewhere on the report, so refer to what lies behind them rather than reciting them.`,
+    `Honesty. Where the grades or notes show a problem, say so plainly and kindly; do not soften it into nothing or bury it under praise. The grades appear elsewhere on the report, so refer to what lies behind them rather than reciting them.${input.briefs.some((b) => b.headlines?.length) ? ' Where I have picked academic headlines for a pupil, they are the points the academic part of the report should rest on: make them in words, without quoting grade numbers, and do not walk through every subject.' : ''}`,
     '',
     `Continuity. Where an earlier report set a target, say whether the pupil has acted on it, if my notes or grades let you judge. Do not reuse wording from the earlier report; a parent may read the two side by side.`,
     '',
@@ -130,10 +134,15 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
       const pg = gradeLine(pr.grades);
       L.push(`My earlier report (${pr.cycle})${pg ? ` [${pg}]` : ''}: ${m(pr.text)}`);
     }
+    if (b.grid) L.push(`Grades in every subject this cycle, as ${b.grid.keys.join('/')} (1 is the best grade, 5 the weakest): ${m(b.grid.text)}`);
+    if (b.headlines?.length) {
+      L.push('Academic headlines I have picked from those grades:');
+      for (const h of b.headlines) L.push(`- ${m(h)}`);
+    }
     if (b.others.length) {
       L.push('Subject reports this cycle:');
       for (const o of b.others) {
-        const og = gradeLine(o.grades);
+        const og = b.grid ? '' : gradeLine(o.grades);
         L.push(`- ${o.subject || 'Subject'}${og ? ` [${og}]` : ''}: ${m(o.text)}`);
       }
     }
