@@ -301,6 +301,12 @@ export interface IsamsTemplate {
   loadedAt: number;
   /** What the last download from the app put in each cell, to show what has changed since. */
   sent?: { at: number; cells: Record<string, string> };
+  /**
+   * Set once the app is sure of whether this download has been filled: saved by a version of the app that
+   * records every filled download, or confirmed by the teacher. Without it and without `sent`, a filled copy
+   * may already have gone to iSAMS unrecorded.
+   */
+  tracked?: boolean;
 }
 
 /** A named set of rules for the three report types, applied when a cycle starts (for example interim or end of year). */

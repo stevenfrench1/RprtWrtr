@@ -10,20 +10,24 @@ import {
   findConflicts,
   findPupil,
   heldInIsams,
+  inheritedState,
   matchCycle,
   matchGroup,
+  missedUpload,
   planExport,
+  TRACKED_SINCE,
   repeatedNote,
   repeatedRows,
   roundCycle,
   rowName,
   saveTemplate,
   templateKey,
+  uploadState,
   yearGroup,
   type SheetChoice,
 } from '../lib/templates';
 import type { ParsedTemplate } from '../lib/xlsxTemplate';
-import { KIND_LABEL, type Cycle, type IsamsTemplate, type Kind, type TemplateField } from '../types';
+import { KIND_LABEL, type Cycle, type IsamsTemplate, type Kind, type TemplateField, type TemplateRow } from '../types';
 import { Field, Icon, Seg, useData } from '../ui';
 
 const day = (iso: string, opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long' }) =>
@@ -31,6 +35,8 @@ const day = (iso: string, opts: Intl.DateTimeFormatOptions = { day: 'numeric', m
 const stamp = (iso: string) => (iso ? `${day(iso, { day: 'numeric', month: 'short' })}${iso.length > 10 ? `, ${iso.slice(11, 16)}` : ''}` : '');
 const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 const inWords = (n: number) => WORDS[n] ?? String(n);
+// iSAMS can hold two reports for a pupil, and the file then has a row for each.
+const pupilsIn = (rows: TemplateRow[]) => new Set(rows.map((r) => r.isamsId.trim() || rowName(r))).size;
 const when = (ms: number) => new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 /** "closes tomorrow", "closed 11 December" and so on, from the template's end date. */
@@ -63,10 +69,13 @@ export function TemplateReview(props: {
   const { info } = parsed;
   const key = templateKey(info);
   const before = d.templates.find((t) => t.key === key);
-  const sameDownload = !!before && before.info.stamp === info.stamp;
+  const sameDownload = !!before && !!info.stamp && before.info.stamp === info.stamp;
   const olderDownload = !!(before && !sameDownload && before.info.downloaded && info.downloaded && info.downloaded < before.info.downloaded);
+  // Whether this file, once saved, can be filled for upload: iSAMS takes each download once.
+  const state = uploadState(olderDownload ? before! : inheritedState(before, info));
   // iSAMS writes the download time without a zone; the browser reads it as local time, as the teacher saw it.
-  const predatesSent = !!(before?.sent && info.downloaded && Date.parse(info.downloaded) < before.sent.at);
+  const madeBeforeTracking = !info.downloaded || !(Date.parse(info.downloaded) > TRACKED_SINCE);
+  const missed = state === 'ready' && !olderDownload ? missedUpload(before, parsed) : [];
   const held = heldInIsams(parsed);
   const twice = repeatedNote(repeatedRows(parsed));
   const year = yearGroup(info.cycleName);
@@ -166,22 +175,39 @@ export function TemplateReview(props: {
               ? 'This is the same download, perhaps a copy edited in Excel. Anything in it that differs from the app is shown below for you to choose.'
               : olderDownload
                 ? 'This is an older download than that one. Its text is offered below, but the newer file stays the one the app fills in.'
-                : 'This is a newer download, so it replaces the old file as the one to fill in, carrying iSAMS’s latest versions of each report.'}
+                : state === 'ready'
+                  ? 'This is a newer download, so it replaces the old file as the one to fill in, carrying iSAMS’s latest versions of each report.'
+                  : 'This is a later download than that one, so it replaces it, but it is not recent enough to upload, as below.'}
           </div>
         )}
-        {before?.sent && sameDownload && (
+        {state === 'spent' && !olderDownload && before?.sent && (
           <div className="callout warn">
-            You already downloaded this file filled on {when(before.sent.at)}. If you uploaded that to iSAMS, this download is now out of date there:
-            iSAMS would skip every report it already holds. Download the template from iSAMS again and drop the new file here instead.
+            {sameDownload
+              ? <>You already downloaded this file filled on {when(before.sent.at)}. </>
+              : <>This file was downloaded from iSAMS at {stamp(info.downloaded) || 'an unknown time'}, before you downloaded the filled file on {when(before.sent.at)}. </>}
+            iSAMS takes each download once, so once that filled file has been uploaded, this one is out of date: uploading it would make iSAMS skip every
+            report it already holds and could add second copies of others. Saved, it is kept for its text only, and the Export screen will not fill it.
+            To send changes, <b>download the template from iSAMS again</b> and drop the new file here.
           </div>
         )}
-        {before?.sent && !sameDownload && !olderDownload && predatesSent && (
+        {state === 'unknown' && !olderDownload && before && (
           <div className="callout warn">
-            This file was downloaded from iSAMS at {stamp(info.downloaded)}, before you downloaded the filled file on {when(before.sent.at)}.
-            If you uploaded that one after {stamp(info.downloaded)}, this file is out of date in iSAMS too: download the template again.
+            {madeBeforeTracking
+              ? <>This file was downloaded from iSAMS at {stamp(info.downloaded) || 'an unknown time'}, before the app began keeping a record of filled downloads, </>
+              : <>This file is no newer than the copy saved on {when(before.loadedAt)}, which was saved before the app kept a record of filled downloads, </>}
+            so the app cannot tell whether a filled copy of it has already gone to iSAMS. If one has, uploading another would make iSAMS skip the reports it
+            already holds and could add second copies. <b>Download the template from iSAMS again</b> and drop that file here; if no filled copy has been
+            uploaded, the Export screen lets you say so.
           </div>
         )}
-        {held && !olderDownload && (
+        {missed.length > 0 && before?.sent && (
+          <div className="callout warn">
+            This download shows no report in iSAMS for {andList(missed.slice(0, 6))}{missed.length > 6 ? ` and ${missed.length - 6} more` : ''}, though{' '}
+            {missed.length === 1 ? 'that report' : 'their reports'} went into the file you downloaded filled on {when(before.sent.at)}. If you uploaded that file,
+            this download was made before the upload and is out of date: download the template from iSAMS again. If you never uploaded it, this download is right.
+          </div>
+        )}
+        {held && !olderDownload && state === 'ready' && (
           <p className="muted small" style={{ margin: 0 }}>
             {held.held
               ? `When this file was downloaded, iSAMS held ${held.held === held.rows ? `all ${held.rows}` : `${held.held} of these ${held.rows}`} report${held.rows === 1 ? '' : 's'}, and the file carries ${held.held === 1 ? 'its version' : 'their versions'}, so uploading it filled updates ${held.held === 1 ? 'that one' : 'them'}${held.held < held.rows ? ' and adds the rest' : ''}. Upload it once.`
@@ -234,7 +260,7 @@ export function TemplateReview(props: {
             <div className="spread">
               <div>
                 <h2>{s.group}</h2>
-                <span className="muted small">Sheet “{s.name}” · {s.rows.length} pupils</span>
+                <span className="muted small">Sheet “{s.name}” · {pupilsIn(s.rows)} pupils{pupilsIn(s.rows) < s.rows.length ? `, ${s.rows.length} rows` : ''}</span>
               </div>
               <span className="pill">{KIND_LABEL[c.kind]} report</span>
             </div>
@@ -375,9 +401,10 @@ export function TemplateFiles({ cycle, templates }: { cycle: Cycle; templates: I
   const several = files.length > 1;
   const plans = useMemo(() => files.map((t) => ({ t, plan: planExport(t, d.reports, d.pupilMap) })), [files, d.reports, d.pupilMap]);
   const withCells = plans.filter((x) => x.plan.fills.some((f) => f.cells.length));
-  // A file already downloaded filled has most likely been uploaded, and iSAMS skips a second upload of the same download.
-  const toSend = withCells.filter((x) => !x.t.sent);
-  const sentAlready = files.filter((t) => t.sent);
+  // iSAMS takes each download once: a file already downloaded filled, or that may have been, needs a fresh download.
+  const toSend = withCells.filter((x) => uploadState(x.t) === 'ready');
+  const sentAlready = files.filter((t) => uploadState(t) === 'spent');
+  const unsure = files.filter((t) => uploadState(t) === 'unknown');
   const [busy, setBusy] = useState(false);
   const downloadAll = async () => {
     setBusy(true);
@@ -401,12 +428,12 @@ export function TemplateFiles({ cycle, templates }: { cycle: Cycle; templates: I
           <div className="spread">
             <div>
               <h2>{inWords(files.length).replace(/^./, (c) => c.toUpperCase())} iSAMS files, one per year group</h2>
-              <span className="muted small">{files.map((t) => `${fileLabel(t)} (${t.sheets.reduce((n, s) => n + s.rows.length, 0)})`).join(' · ')}</span>
+              <span className="muted small">{files.map((t) => `${fileLabel(t)} (${pupilsIn(t.sheets.flatMap((s) => s.rows))})`).join(' · ')}</span>
             </div>
             <button className="btn primary" disabled={!toSend.length || busy} onClick={downloadAll}>
               <Icon name="up" />{' '}
               {!toSend.length
-                ? sentAlready.length ? 'All downloaded' : 'Nothing ready yet'
+                ? sentAlready.length === files.length ? 'All downloaded' : unsure.length || sentAlready.length ? 'Fresh downloads needed' : 'Nothing ready yet'
                 : toSend.length < files.length
                   ? `Download the ${andList(toSend.map((x) => fileLabel(x.t)))} file${toSend.length === 1 ? '' : 's'}`
                   : `Download all ${inWords(files.length)} files`}
@@ -419,7 +446,14 @@ export function TemplateFiles({ cycle, templates }: { cycle: Cycle; templates: I
           {sentAlready.length > 0 && (
             <p className="small" style={{ margin: 0 }}>
               Already downloaded filled: {andList(sentAlready.map(fileLabel))}. {sentAlready.length === 1 ? 'It is' : 'They are'} left out of this button, because iSAMS
-              skips a second upload of the same download. To change a report in one of them after uploading, download that year group’s template from iSAMS again and drop it here.
+              takes each download once. To change a report in one of them after uploading, download that year group’s template from iSAMS again and drop it here.
+            </p>
+          )}
+          {unsure.length > 0 && (
+            <p className="small" style={{ margin: 0 }}>
+              Saved before the app kept a record of filled downloads: {andList(unsure.map(fileLabel))}. {unsure.length === 1 ? 'It is' : 'They are'} left out too,
+              because a filled copy may already have gone to iSAMS. Download {unsure.length === 1 ? 'that year group’s template' : 'those year groups’ templates'} from
+              iSAMS again and drop {unsure.length === 1 ? 'it' : 'them'} here.
             </p>
           )}
         </div>
@@ -441,24 +475,29 @@ export function TemplateCard({ t, several = false }: { t: IsamsTemplate; several
   const name = downloadName(t, several);
   const held = heldInIsams(t);
   const twice = repeatedNote(repeatedRows(t));
+  // iSAMS takes each download once; this one is filled again only on the teacher's word that no filled copy went to iSAMS.
+  const state = uploadState(t);
   const download = async () => {
-    if (
-      t.sent &&
-      !confirm(
-        `You downloaded this file filled on ${when(t.sent.at)}.\n\n` +
-          'Only download it again if you never uploaded that file to iSAMS. If you did, iSAMS will skip every report it already holds ' +
-          '(“Report version in iSAMS is newer than spreadsheet version”) and can make a second copy of others.\n\n' +
-          'To send changes, download the template from iSAMS again and drop it here instead.\n\nDownload this same file again anyway?',
-      )
-    )
-      return;
+    const harm =
+      'If one has, iSAMS will skip every report it already holds (“Report version in iSAMS is newer than spreadsheet version”) ' +
+      'and can add a second copy of others (“Report Identification Mismatch”).\n\n' +
+      'To send changes after an upload, download the template from iSAMS again and drop it here instead.\n\n' +
+      'Press OK only if no filled copy of this download has been uploaded to iSAMS.';
+    if (state === 'spent' && !confirm(`You downloaded this file filled on ${when(t.sent!.at)}.\n\n${harm}`)) return;
+    if (state === 'unknown' && !confirm(`This file${t.info.downloaded ? `, downloaded from iSAMS at ${stamp(t.info.downloaded)},` : ''} was saved before the app kept a record of filled downloads, so it cannot tell whether a filled copy has already been uploaded.\n\n${harm}`)) return;
     try {
-      await downloadFilled(t, plan, name);
-      d.toast(`Saved ${name}; upload it to iSAMS`);
+      await downloadFilled(t, plan, name, state !== 'ready');
+      d.toast(`Saved ${name}; upload it to iSAMS once`);
     } catch (e) {
       d.toast(`Could not fill the template: ${(e as Error).message}`);
     }
   };
+  const fresh = (
+    <label className="btn primary">
+      <Icon name="down" /> Load a fresh download from iSAMS
+      <input type="file" accept=".xlsx,.xlsm" hidden onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; if (fs.length) d.addFiles(fs); }} />
+    </label>
+  );
   return (
     <div className="card stack">
       <div className="spread">
@@ -487,7 +526,7 @@ export function TemplateCard({ t, several = false }: { t: IsamsTemplate; several
             <details>
               <summary className="small">
                 Not ready yet ({new Set(sp.waiting.map((w) => w.who)).size}); their cells stay as they are in the file
-                {!t.sent && ', and once it is uploaded they go in through a fresh download from iSAMS'}
+                {state === 'ready' && ', and once it is uploaded they go in through a fresh download from iSAMS'}
               </summary>
               <ul className="small" style={{ margin: '6px 0 0', paddingLeft: 18 }}>
                 {sp.waiting.map((w, i) => <li key={i}>{w.who}: {w.what}</li>)}
@@ -496,7 +535,7 @@ export function TemplateCard({ t, several = false }: { t: IsamsTemplate; several
           )}
         </div>
       ))}
-      {t.sent && (
+      {state === 'spent' && t.sent && (
         <div className={`callout ${plan.changed ? 'warn' : ''}`}>
           <b>Downloaded filled on {when(t.sent.at)}.</b>{' '}
           {plan.changed ? (
@@ -504,15 +543,25 @@ export function TemplateCard({ t, several = false }: { t: IsamsTemplate; several
               Since then {andList(plan.changedWho.slice(0, 6))}{plan.changedWho.length > 6 ? ` and ${plan.changedWho.length - 6} more` : ''}{' '}
               {plan.changedWho.length === 1 ? 'has' : 'have'} changed or become ready. <b>Do not upload this file again</b>: once it has been uploaded,
               iSAMS holds each report at a newer version than this download carries, so it skips them, and it can make a second copy of others.
-              Instead, in iSAMS download the template for {t.info.cycleName || 'this cycle'} again, drop the new file here (or choose it below),
-              then download it filled and upload that.
+              Instead, upload the file you have (if you have not yet), then in iSAMS download the template for {t.info.cycleName || 'this cycle'} again,
+              drop the new file here (or load it below), and download that filled to upload.
             </>
           ) : (
             <>
-              Upload that file to iSAMS once. To change a report after uploading, download the template for {t.info.cycleName || 'this cycle'} from
-              iSAMS again and drop it here; the fresh file carries iSAMS’s new version of each report, so its upload updates them.
+              Upload that file to iSAMS once. iSAMS takes each download once, so to change a report after uploading, download the template
+              for {t.info.cycleName || 'this cycle'} from iSAMS again and drop it here; the fresh file carries iSAMS’s new version of each report,
+              so its upload updates them.
             </>
           )}
+        </div>
+      )}
+      {state === 'unknown' && (
+        <div className="callout warn">
+          <b>Download this template from iSAMS again before uploading.</b> This copy{t.info.downloaded ? `, downloaded from iSAMS at ${stamp(t.info.downloaded)},` : ''} was
+          saved before the app kept a record of filled downloads, so it cannot tell whether a filled copy of it has already gone to iSAMS. If one has,
+          uploading another makes iSAMS skip the reports it already holds and can add second copies of others. In iSAMS, download the template
+          for {t.info.cycleName || 'this cycle'} again and drop it here (or load it below): the fresh file carries iSAMS’s current version of every
+          report, so its upload updates them all.
         </div>
       )}
       <div className="spread">
@@ -520,21 +569,24 @@ export function TemplateCard({ t, several = false }: { t: IsamsTemplate; several
           if (confirm(`Forget the template file for ${t.info.cycleName || t.fileName}? Your reports stay; you would need to drop the template in again to export.`)) await db.templates.delete(t.id);
         }}><Icon name="trash" size={14} /> Forget template</button>
         <span className="row">
-          {t.sent && (
-            <label className={`btn ${plan.changed ? 'primary' : ''}`}>
-              <Icon name="down" /> Load a fresh download from iSAMS
-              <input type="file" accept=".xlsx,.xlsm" hidden onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; if (fs.length) d.addFiles(fs); }} />
-            </label>
+          {state !== 'ready' ? (
+            <>
+              <button className="btn ghost sm" disabled={!cells} onClick={download} title="Only if no filled copy of this download has been uploaded to iSAMS">
+                {state === 'spent' ? 'Never uploaded it? Download again' : 'Never uploaded a filled copy? Download'}
+              </button>
+              {fresh}
+            </>
+          ) : (
+            <button className={`btn ${several ? '' : 'primary'}`} disabled={!cells} onClick={download}>
+              <Icon name="up" /> {several ? `Download ${fileLabel(t)} file` : 'Download filled template'}
+            </button>
           )}
-          <button className={`btn ${t.sent ? 'ghost' : several ? '' : 'primary'}`} disabled={!cells} onClick={download}>
-            <Icon name="up" /> {t.sent ? 'Download this file again' : several ? `Download ${fileLabel(t)} file` : 'Download filled template'}
-          </button>
         </span>
       </div>
       <p className="muted small">
         The download is the file you got from iSAMS with only the comment{grades ? ' and grade' : ''} cells filled in; everything else is left exactly as iSAMS made it.
         Upload it in iSAMS where you downloaded the template, once. Only reports marked final go in{grades ? '; grades go in whenever chosen' : ''}.
-        {held && (held.held
+        {state === 'ready' && held && (held.held
           ? ` iSAMS held ${held.held} of these ${held.rows} reports when the file was downloaded, so the upload updates those.`
           : ` iSAMS held none of these reports when the file was downloaded, so the first upload creates them; after that, only a fresh download from iSAMS can change them.`)}
       </p>

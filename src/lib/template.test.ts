@@ -4,7 +4,20 @@ import * as XLSX from 'xlsx';
 import type { IsamsTemplate, Pupil, Report } from '../types';
 import { dumpJson, parseDump } from './backup';
 import { runChecks } from './checks';
-import { filledName, findConflicts, heldInIsams, planExport, repeatedNote, repeatedRows, templateKey } from './templates';
+import {
+  downloadFilled,
+  filledName,
+  findConflicts,
+  heldInIsams,
+  inheritedState,
+  missedUpload,
+  planExport,
+  repeatedNote,
+  repeatedRows,
+  TRACKED_SINCE,
+  templateKey,
+  uploadState,
+} from './templates';
 import { fillTemplate, readTemplate } from './xlsxTemplate';
 
 // A workbook laid out the way iSAMS lays out its report template, with fictional pupils.
@@ -199,6 +212,69 @@ describe('iSAMS report template', () => {
     expect(repeatedRows(t)).toEqual([]);
     expect(filledName('report-4.xlsx')).toBe('report-4 (filled).xlsx');
     expect(filledName('report-4 (filled).xlsx')).toBe('report-4 (filled).xlsx');
+    expect(filledName('Grade_Sheet_2026_Autumn2_5F_filled.xlsx')).toBe('Grade_Sheet_2026_Autumn2_5F (filled).xlsx');
+  });
+
+  describe('one download, one upload', () => {
+    const parsed = readTemplate(fakeTemplate())!;
+    const base: IsamsTemplate = {
+      id: 't', key: templateKey(parsed.info), fileName: 'report-5.xlsx', bytes: fakeTemplate().buffer as ArrayBuffer, info: parsed.info, cycleId: 'c',
+      loadedAt: Date.parse('2026-12-10T05:45'), tracked: true,
+      sheets: parsed.sheets.map((s) => ({ ...s, groupId: 'g', rows: s.rows.map((r, i) => ({ ...r, pupilId: `p${i}` })) })),
+    };
+    const filledAt = Date.parse('2026-12-10T07:00');
+    // The first upload took Toby (row 7) and Felix (row 8).
+    const spent: IsamsTemplate = { ...base, sent: { at: filledAt, cells: { [`${SHEET}!H7`]: text(420), [`${SHEET}!H8`]: text(420, 'Felix') } } };
+    const legacy: IsamsTemplate = { ...base, tracked: undefined };
+    const download = (stamp: string, downloaded: string) => ({ ...parsed.info, stamp, downloaded });
+
+    it('fills a download once, and not one saved before the app kept a record', () => {
+      expect(uploadState(base)).toBe('ready');
+      expect(uploadState(spent)).toBe('spent');
+      expect(uploadState(legacy)).toBe('unknown');
+      expect(uploadState({ ...legacy, sent: spent.sent })).toBe('spent');
+    });
+
+    it('refuses to fill a used download again unless told it never went to iSAMS', async () => {
+      const pupils = new Map<string, Pupil>([['p0', { id: 'p0', isamsId: 'P0001', forename: 'Toby', preferred: '', surname: 'Ashdown', gender: 'm', year: '', form: '', house: '' }]]);
+      const report: Report = {
+        id: 'r0', cycleId: 'c', pupilId: 'p0', groupId: 'g', kind: 'house', subject: '', author: '', mine: true, grades: {},
+        text: text(420), aiDraft: '', query: '', status: 'final', copied: false, updatedAt: 0,
+      };
+      for (const t of [spent, legacy]) await expect(downloadFilled(t, planExport(t, [report], pupils))).rejects.toThrow(/download the template from iSAMS again/i);
+    });
+
+    it('keeps a dropped download used up when it is the same one, or older than the filled copy', () => {
+      expect(inheritedState(undefined, parsed.info)).toEqual({ tracked: true });
+      // The same download dropped again: as used as the copy already saved.
+      expect(uploadState(inheritedState(spent, parsed.info))).toBe('spent');
+      expect(uploadState(inheritedState(legacy, parsed.info))).toBe('unknown');
+      expect(uploadState(inheritedState(base, parsed.info))).toBe('ready');
+      // Another download, made before the filled copy went out: out of date once that is uploaded.
+      expect(inheritedState(spent, download('another', '2026-12-10T06:30'))).toEqual({ sent: spent.sent, tracked: true });
+      expect(uploadState(inheritedState(spent, download('another', '')))).toBe('spent');
+      // One made after it carries iSAMS's new versions.
+      expect(inheritedState(spent, download('another', '2026-12-10T07:05'))).toEqual({ tracked: true });
+      // Over a copy saved before the app kept a record, only a download made since then is known to be fresh.
+      expect(uploadState(inheritedState(legacy, download('another', '2026-12-10T05:39')))).toBe('unknown');
+      expect(uploadState(inheritedState(legacy, download('another', '2026-12-11T09:00')))).toBe('ready');
+      expect(Date.parse('2026-12-11T09:00')).toBeGreaterThan(TRACKED_SINCE);
+    });
+
+    it('notices a newer download that shows no report for a pupil already sent', () => {
+      // Toby had a report ID in the download already; Felix has none, though his report went in the filled file.
+      expect(missedUpload(spent, parsed)).toEqual(['Felix Brierley']);
+      const after = { sheets: parsed.sheets.map((s) => ({ ...s, rows: s.rows.map((r) => ({ ...r, store: r.store || `9100${r.row}`, version: r.version || '1' })) })) };
+      expect(missedUpload(spent, after)).toEqual([]);
+      expect(missedUpload(base, parsed)).toEqual([]);
+    });
+
+    it('names the later report as the spare, for each pupil', () => {
+      const note = repeatedNote([{ who: 'Toby Ashdown', stores: ['519571', '519525'] }, { who: 'Hugo Castell', stores: ['99', '100'] }]);
+      expect(note).toContain('Toby Ashdown (519525 and 519571) and Hugo Castell (99 and 100)');
+      expect(note).toContain('delete the later ones, 519571 (Toby Ashdown) and 100 (Hugo Castell)');
+      expect(repeatedNote([{ who: 'Toby Ashdown', stores: [] }])).toMatch(/delete the spare one\.$/);
+    });
   });
 
   it('fills every row of a pupil iSAMS holds two reports for, and says so', () => {
@@ -222,7 +298,8 @@ describe('iSAMS report template', () => {
     expect(plan.sheets[0].cells.map((c) => `${c.ref} ${c.who}`)).toEqual(['H7 Toby Ashdown', 'H10 Toby Ashdown']);
     expect(repeatedRows(t)).toEqual([{ who: 'Toby Ashdown', stores: ['900001', '900002'] }]);
     expect(repeatedNote(repeatedRows(t))).toBe(
-      'iSAMS holds more than one report for Toby Ashdown (900001 and 900002). Every row gets the same comment, so whichever one iSAMS prints is right, but ask your iSAMS administrator to delete the spare one.',
+      'iSAMS holds more than one report for Toby Ashdown (900001 and 900002). The export gives every row the same comment, so upload the filled file first; ' +
+        'then ask your iSAMS administrator to delete the later one, 900002. iSAMS treats the earliest as the pupil’s report, which is why opening a later one shows “Report Identification Mismatch”.',
     );
     const out = readTemplate(fillTemplate(bytes, plan.fills))!;
     expect(out.sheets[0].rows.map((r) => r.values.H)).toEqual([text(420), '', 'Hugo has had a settled term.', text(420)]);

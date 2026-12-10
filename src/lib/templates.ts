@@ -374,7 +374,8 @@ export async function saveTemplate(parsed: ParsedTemplate, fileName: string, byt
           sheets,
           cycleId: cycle.id,
           loadedAt: Date.now(),
-          sent: before && before.info.stamp === info.stamp ? before.sent : undefined,
+          // The same download, or one made before the last filled copy went out, stays used up.
+          ...inheritedState(before, info),
         };
     await db.templates.put(tpl);
 
@@ -400,6 +401,63 @@ export async function saveTemplate(parsed: ParsedTemplate, fileName: string, byt
       '.';
     return { msg, cycleId: cycle.id, groupIds: sheets.map((s) => s.groupId!), templateId: tpl.id };
   });
+}
+
+// ---------- one download, one upload ----------
+
+/*
+ * iSAMS takes each template download once. The file carries the ID and version of every report iSAMS held
+ * when it was downloaded (blank where it held none). An upload adds or updates those reports, so a second
+ * upload of the same download carries versions older than iSAMS's own: iSAMS skips those rows ("Report
+ * version in iSAMS(1) Is newer than spreadsheet version(0)"), and a row with no report ID can be added as a
+ * second report for a pupil who already has one ("Report Identification Mismatch" when it is opened).
+ * Only a fresh download from iSAMS carries the versions an upload needs, so the app fills each download once.
+ */
+
+/**
+ * Whether a stored download can still be filled for upload.
+ * - ready: never filled from the app, so it matches what iSAMS held when it was downloaded.
+ * - spent: already downloaded filled; anything more needs a fresh download from iSAMS.
+ * - unknown: saved before the app recorded filled downloads, so a filled copy may already have gone to iSAMS.
+ */
+export type UploadState = 'ready' | 'spent' | 'unknown';
+export const uploadState = (t: Pick<IsamsTemplate, 'sent' | 'tracked'>): UploadState => (t.sent ? 'spent' : t.tracked ? 'ready' : 'unknown');
+
+/** Earlier versions of the app could fill a download without keeping a record; a download iSAMS made after this time is newer than any such fill. */
+export const TRACKED_SINCE = Date.parse('2026-12-10T08:30:00Z');
+
+/** When iSAMS made the file, as a time; iSAMS writes it in school time, as the teacher's browser reads it. */
+const madeAt = (i: TemplateInfo) => (i.downloaded ? Date.parse(i.downloaded) : NaN);
+
+/**
+ * What a dropped download takes on from the copy of the same template already saved. The same download,
+ * or one iSAMS made before the app last filled that copy, is as used up as that copy was. A download made
+ * since can carry a new upload.
+ */
+export function inheritedState(before: Pick<IsamsTemplate, 'info' | 'sent' | 'tracked' | 'loadedAt'> | undefined, info: TemplateInfo): Pick<IsamsTemplate, 'sent' | 'tracked'> {
+  if (!before) return { tracked: true };
+  if (info.stamp && before.info.stamp === info.stamp) return { sent: before.sent, tracked: before.tracked };
+  const made = madeAt(info);
+  if (before.sent) return made > before.sent.at ? { tracked: true } : { sent: before.sent, tracked: true };
+  if (!before.tracked) return made > Math.max(before.loadedAt, TRACKED_SINCE) ? { tracked: true } : {};
+  return { tracked: true };
+}
+
+/**
+ * Pupils whose report went into the file last downloaded filled, but who have no report in iSAMS according
+ * to this newer download: either that file was never uploaded, or this download was made before it was.
+ */
+export function missedUpload(before: Pick<IsamsTemplate, 'sheets' | 'sent'> | undefined, parsed: { sheets: TemplateSheet[] }): string[] {
+  if (!before?.sent) return [];
+  const sentTo = new Set<string>();
+  for (const s of before.sheets) {
+    const f = s.fields.find((x) => x.role === 'comment');
+    if (f) for (const r of s.rows) if (before.sent.cells[`${s.path}!${f.col}${r.row}`]) sentTo.add(r.isamsId.trim() || key(r.forename, r.surname));
+  }
+  const out = parsed.sheets.flatMap((s) =>
+    s.rows.filter((r) => r.store !== undefined && !r.store.trim() && sentTo.has(r.isamsId.trim() || key(r.forename, r.surname))).map(rowName),
+  );
+  return [...new Set(out)];
 }
 
 // ---------- export ----------
@@ -446,13 +504,24 @@ export function repeatedRows(t: Pick<IsamsTemplate, 'sheets'>): { who: string; s
   return out;
 }
 
-/** The note for pupils with two reports in iSAMS. */
+const byId = (a: string, b: string) => (/^\d+$/.test(a) && /^\d+$/.test(b) ? Number(a) - Number(b) : a.localeCompare(b));
+
+/**
+ * The note for pupils with two reports in iSAMS. iSAMS treats the earliest as the pupil's own: opening a later
+ * one shows "Report Identification Mismatch" and redirects to it. The earliest may not hold the latest text, so
+ * the spares go only after an upload has given every row the same comment.
+ */
 export function repeatedNote(rep: { who: string; stores: string[] }[]): string {
   if (!rep.length) return '';
-  const each = rep.map((x) => `${x.who}${x.stores.length ? ` (${andList(x.stores)})` : ''}`);
+  const each = rep.map((x) => `${x.who}${x.stores.length ? ` (${andList([...x.stores].sort(byId))})` : ''}`);
+  const spares = rep.flatMap((x) => [...x.stores].sort(byId).slice(1).map((id) => ({ id, who: x.who })));
+  const one = spares.length === 1;
   return (
-    `iSAMS holds more than one report for ${andList(each)}. ` +
-    `Every row gets the same comment, so whichever one iSAMS prints is right, but ask your iSAMS administrator to delete the spare ${rep.length === 1 ? 'one' : 'ones'}.`
+    `iSAMS holds more than one report for ${andList(each)}. The export gives every row the same comment, so upload the filled file first; ` +
+    (spares.length
+      ? `then ask your iSAMS administrator to delete the later ${one ? 'one' : 'ones'}, ${andList(spares.map((s) => (rep.length > 1 ? `${s.id} (${s.who})` : s.id)))}. ` +
+        `iSAMS treats the earliest as the pupil’s report, which is why opening a later one shows “Report Identification Mismatch”.`
+      : `then ask your iSAMS administrator to delete the spare ${rep.length === 1 ? 'one' : 'ones'}.`)
   );
 }
 
@@ -526,7 +595,7 @@ export function planExport(
   return { sheets: plans, fills, changed: diff.length, changedWho: [...new Set(diff.map((c) => c.who))] };
 }
 
-export const filledName = (name: string) => `${name.replace(/\.xlsx?$/i, '').replace(/[\s-]*\(?filled\)?$/i, '')} (filled).xlsx`;
+export const filledName = (name: string) => `${name.replace(/\.xlsx?$/i, '').replace(/[\s_-]*\(?filled\)?$/i, '').trim() || 'iSAMS template'} (filled).xlsx`;
 
 /**
  * The name to save a filled file under. Where a cycle holds one file per year group, each is named
@@ -537,8 +606,13 @@ export function downloadName(t: Pick<IsamsTemplate, 'fileName' | 'info'>, severa
   return several && name ? filledName(name) : filledName(t.fileName);
 }
 
-/** Fill the template, hand it to the browser to save, and remember what went in. */
-export async function downloadFilled(t: IsamsTemplate, plan: ReturnType<typeof planExport>, name = filledName(t.fileName)) {
+/**
+ * Fill the template, hand it to the browser to save, and remember what went in. A download already filled,
+ * or one that may have been, is only filled again when the teacher has said it never went to iSAMS.
+ */
+export async function downloadFilled(t: IsamsTemplate, plan: ReturnType<typeof planExport>, name = filledName(t.fileName), neverUploaded = false) {
+  if (uploadState(t) !== 'ready' && !neverUploaded)
+    throw new Error('this download from iSAMS may already have been uploaded filled, so iSAMS would skip its reports. Download the template from iSAMS again and drop it here');
   const out = fillTemplate(new Uint8Array(t.bytes), plan.fills);
   const blob = new Blob([out as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const a = document.createElement('a');
@@ -546,7 +620,7 @@ export async function downloadFilled(t: IsamsTemplate, plan: ReturnType<typeof p
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  await db.templates.update(t.id, { sent: { at: Date.now(), cells: Object.fromEntries(plan.fills.flatMap((f) => f.cells.map((c) => [`${f.path}!${c.ref}`, c.value]))) } });
+  await db.templates.update(t.id, { tracked: true, sent: { at: Date.now(), cells: Object.fromEntries(plan.fills.flatMap((f) => f.cells.map((c) => [`${f.path}!${c.ref}`, c.value]))) } });
 }
 
 /** The template field definitions for a set in a cycle, if the set came from a template: from the pupil's own year group's file where there are several. */
