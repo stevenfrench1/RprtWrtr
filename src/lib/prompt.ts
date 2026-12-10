@@ -1,4 +1,4 @@
-import type { Kind, Limit, Note, Pupil, Voice } from '../types';
+import { rule, type Kind, type Limit, type Note, type Pupil, type Voice } from '../types';
 import { AI_TELLS } from './checks';
 import { makeMasker, pronouns, type Masker } from './pseudo';
 
@@ -34,24 +34,31 @@ const gradeLine = (g: Record<string, string>) =>
 
 const KIND_BRIEF: Record<Kind, (subject: string) => string> = {
   subject: (s) =>
-    `These are subject reports${s ? ` for ${s}` : ''}, written by the pupil's subject teacher. Each should say how the pupil is doing and how they go about the work, grounded in the particular things recorded in the notes, and should leave the pupil with one specific thing to do next.`,
+    `These are subject reports${s ? ` for ${s}` : ''}, written by the pupil's ${s ? `${s} ` : 'subject '}teacher. Each should say how the pupil is doing and how they go about the work, grounded in the particular things recorded in the notes.`,
   tutor: () =>
-    `These are form tutor reports. The tutor sees the whole term: each report draws the subject reports together into a picture of the pupil (without repeating them, quoting them or naming teachers), adds what the tutor has seen for themselves, and gives the pupil one clear priority.`,
+    `These are form tutor reports. The tutor sees the whole term: each report draws the subject reports together into a picture of the pupil (without repeating them, quoting them or naming teachers) and adds what the tutor has seen for themselves.`,
   house: () =>
-    `These are housemaster's reports, the fullest and most personal report the family receives. Each is about the person first: character, contribution to the life of the house, how they treat others, what they do beyond the classroom. The academic picture is summarised from the subject reports in a few sentences rather than walked through subject by subject. It ends on what matters most for this pupil next.`,
+    `These are houseparent's reports, the fullest and most personal report the family receives. Each is about the person first: character, contribution to the life of the house, how they treat others, what they do beyond the classroom. The academic picture is summarised from the subject reports in a few sentences rather than walked through subject by subject.`,
+};
+
+const TARGET_BRIEF: Record<Kind, string> = {
+  subject: 'leave the pupil with one specific thing to do next',
+  tutor: 'give the pupil one clear priority',
+  house: 'end on what matters most for this pupil next',
 };
 
 export function buildPrompt(input: PromptInput): { prompt: string; masker: Masker } {
   const batch = input.briefs.map((b) => b.pupil);
   const masker = makeMasker(batch, input.everyone, input.hideWords);
   const v = input.voice;
+  const r = rule(input.limit);
   const L: string[] = [];
   const single = input.briefs.length === 1 && input.briefs[0].current?.trim();
 
   L.push(
     `I am a teacher at a British independent school and I am writing my ${input.cycleName} reports. Please draft ${single ? 'a revised report' : `${input.briefs.length} reports`} for me. I will read and edit every one before it goes to parents, so what I need from you is a first draft that sounds like me on a good day: a teacher who knows these children, not a summary assembled from data.`,
     '',
-    KIND_BRIEF[input.kind](input.subject),
+    `${KIND_BRIEF[input.kind](input.subject)}${r.target === 'off' ? ' No target or next step is wanted this time; do not add one.' : ` Each should ${TARGET_BRIEF[input.kind]}${r.target === 'required' ? ': a specific target is required, and I cannot submit a report without one' : ''}.`}`,
     '',
     `To protect the pupils, their names have been replaced with placeholders. In each report, write the pupil's placeholder exactly as given (for example {{P01}}) wherever I would use their first name; I will swap the names back afterwards. Placeholders beginning with Q are other pupils mentioned in my notes; leave other pupils out of the report. Do not invent names for anyone.`,
     '',
@@ -88,10 +95,13 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
     L.push('</how_i_edited_earlier_drafts>', '');
   }
 
-  const max =
-    input.limit.unit === 'chars'
-      ? `${input.limit.max} characters including spaces (about ${Math.round(input.limit.max / 6)} words); the school's system cuts off anything longer, so aim for between ${Math.round(input.limit.max * 0.75)} and ${Math.round(input.limit.max * 0.95)}`
-      : `${input.limit.max} words; aim for between ${Math.round(input.limit.max * 0.8)} and ${input.limit.max}`;
+  const chars = r.unit === 'chars';
+  const lo = r.min || Math.round(r.max * (chars ? 0.75 : 0.8));
+  const hi = chars && !r.min ? Math.round(r.max * 0.95) : r.max;
+  const per = r.spaces ? 6 : 5; // characters to a word, with and without the spaces counted
+  const length = chars
+    ? `Each report should be between ${lo} and ${hi} characters ${r.spaces ? 'including' : 'not counting'} spaces (roughly ${Math.round(lo / per)} to ${Math.round(hi / per)} words). The school's system will not take more than ${r.hard} characters, so that is an absolute ceiling; count carefully, because a report that is too long cannot be used.`
+    : `Each report should be between ${lo} and ${hi} words, and never more than ${r.hard}.`;
   const bannedMine = v.banned
     .split(/[\n,;]/)
     .map((s) => s.trim())
@@ -110,10 +120,11 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
     '',
     `Sounding like a person. Write plain, exact sentences of uneven length. Readers now recognise machine-written prose, and these give it away: lists of three adjectives or virtues; sentences balanced as "not only X but also Y"; a closing sentence that sums up what was just said; long dashes; and words such as ${tells.join(', ')}. Avoid all of them.${bannedMine.length ? ` I also never write: ${bannedMine.join('; ')}.` : ''}`,
     '',
-    `Length. No report may exceed ${max}.`,
+    `Length. ${length}${r.paragraphs ? ' Paragraphs are fine where they help.' : ' Write each report as a single paragraph.'}`,
     '</what_matters>',
     '',
   );
+  if (r.guidance.trim()) L.push('<this_round>', `What the school wants from these reports this time: ${masker.mask(r.guidance.trim())}`, '</this_round>', '');
 
   L.push('<pupils>');
   for (const b of input.briefs) {
@@ -149,7 +160,7 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
     `Reply with the reports only, in the order given, each preceded by a line containing just its marker, like this:`,
     '',
     '=== P01 ===',
-    'The report text as a single paragraph.',
+    r.paragraphs ? 'The report text, with a blank line between paragraphs.' : 'The report text as a single paragraph.',
     'QUERY: (only if you needed more from me)',
     '',
     'No introduction, no commentary and no sign-off around the reports.',
@@ -164,8 +175,8 @@ export interface Parsed {
   query: string;
 }
 
-/** Split a pasted reply into reports and put the real names back. */
-export function parseReply(reply: string, masker: Masker, batch: Pupil[]): Parsed[] {
+/** Split a pasted reply into reports and put the real names back. Paragraph breaks are kept only when the cycle allows them. */
+export function parseReply(reply: string, masker: Masker, batch: Pupil[], paragraphs = false): Parsed[] {
   const byToken = new Map(batch.map((p) => [masker.token(p.id), p]));
   const re = /^[ \t>*#=_-]*\{{0,2}(P\d{2})\}{0,2}[ \t*#=_:-]*$/gm;
   const marks: { token: string; start: number; end: number }[] = [];
@@ -185,11 +196,12 @@ export function parseReply(reply: string, masker: Masker, batch: Pupil[]): Parse
       .map((l) => l.replace(/^\**QUERY:\**\s*/i, ''))
       .join(' ');
     const text = lines
-      .filter((l) => l && !/^\**QUERY:/i.test(l) && !/^```/.test(l))
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .replace(/\s*—\s*/g, ', ')
-      .trim();
+      .filter((l) => !/^\**QUERY:/i.test(l) && !/^```/.test(l))
+      .join('\n')
+      .split(/\n\s*\n/)
+      .map((para) => para.replace(/\s+/g, ' ').replace(/\s*—\s*/g, ', ').trim())
+      .filter(Boolean)
+      .join(paragraphs ? '\n\n' : ' ');
     if (text) out.push({ pupilId: p.id, text: masker.restore(text), query: masker.restore(query) });
   });
   return out;

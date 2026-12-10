@@ -9,7 +9,7 @@ import { PupilsPage } from './pages/Pupils';
 import { SettingsPage } from './pages/Settings';
 import { VoicePage } from './pages/Voice';
 import { Write } from './pages/Write';
-import { fullName } from './types';
+import { fullName, type Kind } from './types';
 import { byName, DataCtx, Dialog, Field, Icon, type Data } from './ui';
 
 const NAV: [string, string, string][] = [
@@ -29,6 +29,8 @@ export interface Sel {
   cycleId: string;
   groupId: string;
   pupilId: string;
+  /** The report type chosen on the Write screen, kept even when that type has no sets yet. */
+  kind?: Kind;
 }
 
 export function App() {

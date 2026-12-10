@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { db } from '../db';
 import { promptFor } from '../lib/brief';
 import { parseReply, type Parsed } from '../lib/prompt';
-import { fullName, type Cycle, type Group, type Report } from '../types';
+import { fullName, rule, ruleSummary, type Cycle, type Group, type Report } from '../types';
 import { copyText, Dialog, Field, Icon, useData } from '../ui';
 
 /**
@@ -20,6 +20,7 @@ export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report
   const [reply, setReply] = useState('');
   const [copied, setCopied] = useState(false);
   const per = single ? 1 : d.settings.perPrompt;
+  const setup = rule(cycle.limits[group.kind]);
 
   const batch = candidates.filter((r) => picked.has(r.id));
   const chunks = useMemo(() => {
@@ -34,7 +35,7 @@ export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report
   );
   const leaks = built?.masker.leaks() ?? [];
   const parsed: Parsed[] = useMemo(
-    () => (built && reply.trim() ? parseReply(reply, built.masker, now.map((r) => d.pupilMap.get(r.pupilId)!)) : []),
+    () => (built && reply.trim() ? parseReply(reply, built.masker, now.map((x) => d.pupilMap.get(x.pupilId)!), setup.paragraphs) : []),
     [reply, built], // eslint-disable-line
   );
   const missing = now.filter((r) => !parsed.some((p) => p.pupilId === r.pupilId));
@@ -113,6 +114,9 @@ export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report
               </div>
             </div>
           )}
+          <p className="muted small">
+            This cycle's settings go into the prompt: {ruleSummary(setup)}, {setup.paragraphs ? 'paragraphs allowed' : 'one paragraph'}, {setup.target === 'off' ? 'no target' : setup.target === 'required' ? 'a target required' : 'a target asked for'}{setup.guidance.trim() ? ', and your guidance for this round' : ''}.
+          </p>
           <Field label={single ? 'What should change?' : 'Anything particular for this batch?'} hint="(optional)">
             <input type="text" value={instruction} onChange={(e) => setInstruction(e.target.value)}
               placeholder={single ? 'e.g. Shorter; say less about the test and more about the debate' : 'e.g. This set had a difficult term after the trip was cancelled'} />

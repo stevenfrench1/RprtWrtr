@@ -99,17 +99,19 @@ export function Field(props: { label: string; hint?: string; children: ReactNode
 }
 
 /** A text input that edits a local copy and commits when you leave it. */
-export function Commit(props: { value: string; onCommit: (v: string) => void; area?: boolean; rows?: number; placeholder?: string; type?: string; style?: React.CSSProperties }) {
+export function Commit(props: { value: string; onCommit: (v: string) => void; area?: boolean; rows?: number; placeholder?: string; type?: string; style?: React.CSSProperties; disabled?: boolean; min?: number; 'aria-label'?: string }) {
   const [v, setV] = useState(props.value);
   useEffect(() => setV(props.value), [props.value]);
   const common = {
     value: v,
     placeholder: props.placeholder,
     style: props.style,
+    disabled: props.disabled,
+    'aria-label': props['aria-label'],
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setV(e.target.value),
     onBlur: () => v !== props.value && props.onCommit(v),
   };
-  return props.area ? <textarea rows={props.rows ?? 3} {...common} /> : <input type={props.type ?? 'text'} {...common} />;
+  return props.area ? <textarea rows={props.rows ?? 3} {...common} /> : <input type={props.type ?? 'text'} min={props.min} {...common} />;
 }
 
 export async function copyText(text: string) {

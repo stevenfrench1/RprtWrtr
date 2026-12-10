@@ -1,8 +1,10 @@
+/** The three reports written each cycle. 'subject' is the English Teacher report (and colleagues' subject reports on import). */
 export type Kind = 'subject' | 'tutor' | 'house';
+export const KINDS: Kind[] = ['subject', 'tutor', 'house'];
 export const KIND_LABEL: Record<Kind, string> = {
-  subject: 'Subject',
+  subject: 'English Teacher',
   tutor: 'Tutor',
-  house: 'Housemaster',
+  house: 'Houseparent',
 };
 
 export type Gender = 'm' | 'f' | 'x';
@@ -29,10 +31,74 @@ export interface Group {
   pupilIds: string[];
 }
 
+/**
+ * How one type of report is set up for a cycle: its length and what else it must have.
+ * Only unit and max were stored before templates had more options, so every other field is optional;
+ * read a Limit through rule() to get the filled-in version.
+ */
 export interface Limit {
   unit: 'chars' | 'words';
+  /** The most a report should run to. Past it the length check turns amber. */
   max: number;
+  /** The fewest; below it the length check turns amber. 0 means no minimum. */
+  min?: number;
+  /** The absolute cut-off, what iSAMS will take. Past it a report cannot be marked final. Defaults to max. */
+  hard?: number;
+  /** Whether spaces count towards a character limit. Defaults to true. */
+  spaces?: boolean;
+  /** Whether this type of report is written in the cycle at all. Defaults to true. */
+  on?: boolean;
+  /** Whether each report must have a target or next step: not checked, flagged amber if missing, or required (red). */
+  target?: 'off' | 'warn' | 'required';
+  /** Whether a report may run to more than one paragraph. Defaults to false. */
+  paragraphs?: boolean;
+  /** Grade headings every report of this type carries this cycle, comma-separated, e.g. "Attainment, Effort". */
+  grades?: string;
+  /** Anything else the drafts should do this cycle; added to the drafting prompt and shown while writing. */
+  guidance?: string;
 }
+
+export type Rule = Required<Limit>;
+
+const whole = (v: unknown, fallback: number) => (Number.isFinite(Number(v)) && v !== '' && v != null ? Math.round(Number(v)) : fallback);
+
+/** A Limit with every option filled in and the numbers made consistent (minimum ≤ maximum ≤ hard maximum). */
+export function rule(l?: Partial<Limit>): Rule {
+  const max = Math.max(1, whole(l?.max, 900));
+  return {
+    unit: l?.unit === 'words' ? 'words' : 'chars',
+    max,
+    min: Math.min(max, Math.max(0, whole(l?.min, 0))),
+    hard: Math.max(max, whole(l?.hard, max)),
+    spaces: l?.spaces ?? true,
+    on: l?.on ?? true,
+    target: l?.target === 'off' || l?.target === 'required' ? l.target : 'warn',
+    paragraphs: l?.paragraphs ?? false,
+    grades: l?.grades ?? '',
+    guidance: l?.guidance ?? '',
+  };
+}
+
+export const rules = (limits?: Partial<Record<Kind, Limit>>): Record<Kind, Rule> => ({
+  subject: rule(limits?.subject),
+  tutor: rule(limits?.tutor),
+  house: rule(limits?.house),
+});
+
+export const gradeList = (r: Pick<Rule, 'grades'>) => [...new Set(r.grades.split(/[,;\n]/).map((g) => g.trim()).filter(Boolean))];
+
+const num = (n: number) => n.toLocaleString('en-GB');
+/** "600–850 characters, hard limit 900" (or "600–850 chars · hard 900" when short), or "not in this cycle". */
+export function ruleSummary(r: Rule, short = false): string {
+  if (!r.on) return 'not in this cycle';
+  const unit = r.unit === 'chars' ? (short ? 'chars' : 'characters') : 'words';
+  const range = r.min ? `${num(r.min)}–${num(r.max)}` : `up to ${num(r.max)}`;
+  return `${range} ${unit}${r.hard > r.max ? (short ? ` · hard ${num(r.hard)}` : `, hard limit ${num(r.hard)}`) : ''}`;
+}
+
+/** Whether two sets of limits are the same once filled in, so a cycle can tell which template it matches. */
+export const sameRules = (a?: Partial<Record<Kind, Limit>>, b?: Partial<Record<Kind, Limit>>) =>
+  JSON.stringify(rules(a)) === JSON.stringify(rules(b));
 
 export interface Cycle {
   id: string;
@@ -100,6 +166,7 @@ export interface ExportCfg {
   template?: { name: string; headers: string[]; mapping: Record<string, string> };
 }
 
+/** A named set of rules for the three report types, applied when a cycle starts (for example interim or end of year). */
 export interface LimitTemplate {
   id: string;
   name: string;
@@ -116,17 +183,21 @@ export interface AppSettings {
   perPrompt: number;
 }
 
+const preset = (min: number, max: number, hard: number, extra: Partial<Limit> = {}): Limit => ({
+  unit: 'chars', min, max, hard, spaces: true, on: true, target: 'warn', paragraphs: false, grades: '', guidance: '', ...extra,
+});
+
 export const DEFAULT_LIMITS: Record<Kind, Limit> = {
-  subject: { unit: 'chars', max: 900 },
-  tutor: { unit: 'chars', max: 1500 },
-  house: { unit: 'chars', max: 2000 },
+  subject: preset(600, 850, 900),
+  tutor: preset(1000, 1400, 1500),
+  house: preset(1300, 1850, 2000),
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
   // Starting points only; edit them to match what iSAMS enforces at your school.
   templates: [
-    { id: 'interim', name: 'Interim (short)', limits: { subject: { unit: 'chars', max: 400 }, tutor: { unit: 'chars', max: 600 }, house: { unit: 'chars', max: 800 } } },
-    { id: 'full', name: 'End of term (full)', limits: { subject: { unit: 'chars', max: 900 }, tutor: { unit: 'chars', max: 1500 }, house: { unit: 'chars', max: 2000 } } },
+    { id: 'interim', name: 'Interim (short)', limits: { subject: preset(250, 380, 400), tutor: preset(400, 560, 600), house: preset(500, 750, 800) } },
+    { id: 'full', name: 'End of term (full)', limits: structuredClone(DEFAULT_LIMITS) },
   ],
   voice: {
     teacherName: '',

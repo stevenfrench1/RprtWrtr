@@ -1,11 +1,15 @@
+import { useState } from 'react';
 import type { Sel } from '../App';
 import { loadDemo } from '../lib/demo';
-import { KIND_LABEL } from '../types';
+import { KIND_LABEL, KINDS, rules, ruleSummary, type Cycle } from '../types';
 import { Icon, useData } from '../ui';
+import { CycleDialog } from './Cycle';
 
 export function Home({ setSel }: { setSel: (s: Sel) => void }) {
   const d = useData();
   const c = d.current;
+  const [dialog, setDialog] = useState<{ cycle?: Cycle } | null>(null);
+  const R = rules(c?.limits);
   const hour = new Date().getHours();
   const name = d.settings.voice.teacherName.split(' ')[0];
   const hello = `Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}${name ? `, ${name}` : ''}`;
@@ -17,7 +21,7 @@ export function Home({ setSel }: { setSel: (s: Sel) => void }) {
     [d.pupils.length > 0, 'Import your class lists', 'Download your sets from iSAMS as CSV or Excel and drop the file in.', 'import'],
     [mineFinal >= 5, 'Import reports you have written before', 'They teach the app your voice and sit beside each new report for reference.', 'import'],
     [voiceSet, 'Describe your voice', 'Five minutes on how you open, how you close and what you would never write.', 'voice'],
-    [d.cycles.length > 0, 'Set up this report cycle', 'Name it and set the length limit for each kind of report.', 'settings'],
+    [d.cycles.length > 0, 'Start this report cycle', 'Choose which English Teacher, Tutor and Houseparent reports you are writing, and set the minimum, maximum and hard maximum for each from a template.', '@cycle'],
   ];
   const todo = steps.filter((s) => !s[0]);
 
@@ -26,6 +30,12 @@ export function Home({ setSel }: { setSel: (s: Sel) => void }) {
       <header>
         <h1>{hello}</h1>
         <p>{c ? <>Current cycle: <b>{c.name}</b>{c.date && <>, due {new Date(c.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}</>}.</> : 'Reports that sound like you, with the drudgery taken out.'}</p>
+        {c && (
+          <div className="row" style={{ marginTop: 10 }}>
+            <button className="btn sm" onClick={() => setDialog({ cycle: c })}><Icon name="cog" size={13} /> Cycle settings</button>
+            <button className="btn sm" onClick={() => setDialog({})}><Icon name="plus" size={13} /> Start a new cycle</button>
+          </div>
+        )}
       </header>
 
       {todo.length > 0 && (
@@ -38,40 +48,52 @@ export function Home({ setSel }: { setSel: (s: Sel) => void }) {
             <div key={title} className="row" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}>
               <span className={`pill ${ok ? 'ok' : ''}`} style={{ marginTop: 2 }}>{ok ? <Icon name="check" size={12} /> : '·'}</span>
               <div className="grow"><b style={{ fontWeight: 600 }}>{title}</b><div className="muted small">{why}</div></div>
-              {!ok && <button className="btn sm" onClick={() => d.go(route)}>Open</button>}
+              {!ok && <button className="btn sm" onClick={() => (route === '@cycle' ? setDialog({}) : d.go(route))}>{route === '@cycle' ? 'Start' : 'Open'}</button>}
             </div>
           ))}
         </div>
       )}
 
-      {c && d.groups.length > 0 && (
-        <>
-          <h3 style={{ marginBottom: 10 }}>Your sets this cycle</h3>
-          <div className="grid">
-            {d.groups.map((g) => {
-              const rs = d.reports.filter((r) => r.cycleId === c.id && r.groupId === g.id && r.mine);
-              const total = g.pupilIds.length;
-              const fin = rs.filter((r) => r.status === 'final').length;
-              const dr = rs.filter((r) => r.status === 'draft').length;
-              return (
-                <div key={g.id} className="card stack">
-                  <div className="spread">
-                    <h2>{g.name}</h2>
-                    <span className="pill">{KIND_LABEL[g.kind]}</span>
+      {c && d.groups.length > 0 && KINDS.map((k) => {
+        const sets = d.groups.filter((g) => g.kind === k);
+        if (!sets.length) return null;
+        if (!R[k].on) return (
+          <p key={k} className="muted small" style={{ margin: '0 0 18px' }}>
+            {KIND_LABEL[k]} reports are not part of this cycle. <button className="btn ghost sm" onClick={() => setDialog({ cycle: c })}>Change</button>
+          </p>
+        );
+        return (
+          <section key={k} style={{ marginBottom: 22 }}>
+            <div className="row" style={{ marginBottom: 10, gap: 12 }}>
+              <h3>{KIND_LABEL[k]} reports</h3>
+              <span className="muted small">{ruleSummary(R[k])}{R[k].target === 'required' ? ' · target required' : R[k].target === 'off' ? ' · no target' : ''}{R[k].paragraphs ? ' · paragraphs' : ''}</span>
+            </div>
+            <div className="grid">
+              {sets.map((g) => {
+                const rs = d.reports.filter((r) => r.cycleId === c.id && r.groupId === g.id && r.mine);
+                const total = g.pupilIds.length;
+                const fin = rs.filter((r) => r.status === 'final').length;
+                const dr = rs.filter((r) => r.status === 'draft').length;
+                return (
+                  <div key={g.id} className="card stack">
+                    <div className="spread">
+                      <h2>{g.name}</h2>
+                      {g.subject && <span className="pill">{g.subject}</span>}
+                    </div>
+                    <div className="bar"><i style={{ width: `${(fin / Math.max(total, 1)) * 100}%` }} /><i className="d" style={{ width: `${(dr / Math.max(total, 1)) * 100}%` }} /></div>
+                    <div className="spread">
+                      <span className="muted small">{fin} final · {dr} in draft · {Math.max(total - fin - dr, 0)} to start</span>
+                      <button className="btn sm primary" onClick={() => { setSel({ cycleId: c.id, groupId: g.id, pupilId: '', kind: k }); d.go('write'); }}>
+                        {fin === total && total ? 'Review' : fin + dr ? 'Continue' : 'Start'} <Icon name="arrow" size={13} />
+                      </button>
+                    </div>
                   </div>
-                  <div className="bar"><i style={{ width: `${(fin / Math.max(total, 1)) * 100}%` }} /><i className="d" style={{ width: `${(dr / Math.max(total, 1)) * 100}%` }} /></div>
-                  <div className="spread">
-                    <span className="muted small">{fin} final · {dr} in draft · {Math.max(total - fin - dr, 0)} to start</span>
-                    <button className="btn sm primary" onClick={() => { setSel({ cycleId: c.id, groupId: g.id, pupilId: '' }); d.go('write'); }}>
-                      {fin === total && total ? 'Review' : fin + dr ? 'Continue' : 'Start'} <Icon name="arrow" size={13} />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </>
-      )}
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
 
       {d.pupils.length > 0 && (
         <div className="grid mt">
@@ -89,6 +111,7 @@ export function Home({ setSel }: { setSel: (s: Sel) => void }) {
           </div>
         </div>
       )}
+      {dialog && <CycleDialog cycle={dialog.cycle} onClose={() => setDialog(null)} />}
     </div>
   );
 }
