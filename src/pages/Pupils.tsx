@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { db, uid } from '../db';
 import { fullName, KIND_LABEL, type Kind, type Pupil } from '../types';
 import { assumeIfUnset, pronounState } from '../lib/names';
+import { targetOf } from '../lib/progress';
 import { byName, Commit, Dialog, Field, Icon, Seg, useData } from '../ui';
+import { FollowedUp, GradeHistory, WithTarget } from './History';
 import { PronounControl, PronounReview } from './Pronouns';
 
 export function PupilsPage() {
@@ -135,7 +137,7 @@ function Profile({ pupil: p, onClose }: { pupil: Pupil; onClose: () => void }) {
   return (
     <Dialog title={fullName(p).trim() || 'New pupil'} onClose={onClose}
       footer={<><button className="btn ghost danger" onClick={remove}>Delete pupil</button><button className="btn primary" onClick={onClose}>Done</button></>}>
-      <div className="grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
+      <div className="grid" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
         <Field label="Forename"><Commit value={p.forename} onCommit={(v) => set({ forename: v })} /></Field>
         <Field label="Known as"><Commit value={p.preferred} placeholder={p.forename} onCommit={(v) => set({ preferred: v })} /></Field>
         <Field label="Surname"><Commit value={p.surname} onCommit={(v) => set({ surname: v })} /></Field>
@@ -164,6 +166,12 @@ function Profile({ pupil: p, onClose }: { pupil: Pupil; onClose: () => void }) {
         <div className="spread"><h3>Notes</h3><button className="btn sm" onClick={() => d.quickNote(p.id)}><Icon name="plus" size={13} /> Note</button></div>
         {notes.length ? <ul style={{ margin: '6px 0', paddingLeft: 18 }}>{notes.map((n) => <li key={n.id}><span className="muted small">{n.date} </span>{n.text}</li>)}</ul> : <p className="muted small">None yet.</p>}
       </div>
+      {reports.some((r) => Object.values(r.grades).some(Boolean)) && (
+        <div className="stack" style={{ gap: 6 }}>
+          <h3>Grades over time</h3>
+          <GradeHistory pupilId={p.id} />
+        </div>
+      )}
       <div className="stack">
         <h3>Report history</h3>
         {reports.length ? reports.map((r) => (
@@ -172,7 +180,8 @@ function Profile({ pupil: p, onClose }: { pupil: Pupil; onClose: () => void }) {
               <b>{d.cycleMap.get(r.cycleId)?.name} · {r.subject || KIND_LABEL[r.kind]}{!r.mine && r.author ? ` · ${r.author}` : ''}</b>
               <span className="muted">{Object.entries(r.grades).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(' · ')}</span>
             </div>
-            <p className="past">{r.text}</p>
+            <p className="past"><WithTarget text={r.text} target={targetOf(r)} /></p>
+            <FollowedUp d={d} report={r} />
           </div>
         )) : <p className="muted small">No reports on record. Import past reports from iSAMS to build the history.</p>}
       </div>

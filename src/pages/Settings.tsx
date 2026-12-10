@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { db, newCycle, saveSettings, setCurrentCycle, uid, wipeAll } from '../db';
 import { makeBackup, restoreBackup } from '../lib/backup';
 import { loadDemo, removeDemo } from '../lib/demo';
+import { numberHeadings } from '../lib/progress';
 import { DEFAULT_LIMITS, KIND_LABEL, type Cycle, type Kind, type Limit, type LimitTemplate } from '../types';
 import { Commit, Field, Icon, useData } from '../ui';
+import { ScaleControl } from './Progress';
 
 export function SettingsPage() {
   const d = useData();
@@ -110,6 +112,20 @@ export function SettingsPage() {
           </div>
         ))}
         {!templates.length && <p className="muted small">No templates. Add one, or set a cycle's limits and choose "Save as template".</p>}
+      </div>
+
+      <div className="card stack mt">
+        <h2>Grade scales</h2>
+        <p className="muted small">Letter grades, percentages, marks out of a total and words such as Good or Excellent are put in order automatically. Grades given as plain numbers can run either way, so say which way each heading runs: then Progress and History mark changes as up or down, and drafts are told how to read the grade. Until you do, a change is marked • and drafts are told only what the grade was.</p>
+        {(() => {
+          const headings = numberHeadings(d.reports);
+          return headings.length ? headings.map((h) => (
+            <div key={h} className="row" style={{ borderTop: '1px solid var(--line)', paddingTop: 10 }}>
+              <span style={{ minWidth: 160, fontWeight: 600 }}>{h}</span>
+              <ScaleControl heading={h} />
+            </div>
+          )) : <p className="muted small">No numbered grades on record yet. They appear here once grades are imported.</p>;
+        })()}
       </div>
 
       <div className="card stack mt">

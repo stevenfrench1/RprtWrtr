@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { AppSettings, Cycle, Group, Lesson, Note, Pupil, Report } from './types';
+import type { Dir } from './lib/progress';
+import { VERDICT_LABEL, type AppSettings, type Cycle, type Group, type Lesson, type Note, type Pupil, type Report, type Verdict } from './types';
 
 export interface Data {
   pupils: Pupil[];
@@ -44,6 +45,7 @@ const PATHS: Record<string, string> = {
   spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z',
   arrow: 'M5 12h14m0 0-5-5m5 5-5 5',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+  chart: 'M3 21h18M7 17v-5M12 17V7M17 17v-8',
 };
 
 export function Icon({ name, size = 16 }: { name: string; size?: number }) {
@@ -127,3 +129,23 @@ export async function copyText(text: string) {
 
 export const byName = (a: Pupil, b: Pupil) =>
   a.surname.localeCompare(b.surname) || (a.preferred || a.forename).localeCompare(b.preferred || b.forename);
+
+const CHANGE: Record<Dir, [string, string]> = {
+  up: ['▲', 'up from'],
+  down: ['▼', 'down from'],
+  same: ['=', 'unchanged from'],
+  changed: ['•', 'was'],
+};
+
+/** A small mark for how a grade moved since last time; "changed" means the app cannot tell which way is better. */
+export function Change({ dir, before }: { dir: Dir; before: string }) {
+  const [mark, words] = CHANGE[dir];
+  const title = `${words[0].toUpperCase()}${words.slice(1)} ${before}${dir === 'changed' ? ' (set which way this grade runs to see up or down)' : ''}`;
+  return <span className={`chg ${dir}`} title={title} aria-label={title}>{mark}</span>;
+}
+
+const VERDICT_TONE: Record<Verdict, string> = { met: 'ok', partly: 'info', not: 'warn', unsure: '' };
+
+export function VerdictPill({ verdict }: { verdict: Verdict }) {
+  return <span className={`pill ${VERDICT_TONE[verdict]}`}>{VERDICT_LABEL[verdict]}</span>;
+}

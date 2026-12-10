@@ -110,6 +110,8 @@ export interface CheckCtx {
   kind: Kind;
   others: { name: string; text: string }[]; // other reports in the same set this cycle
   previous?: string; // this pupil's last report of the same kind and subject
+  /** The target that report set, when no verdict on it has been recorded yet. */
+  unreviewedTarget?: string;
   banned?: string;
 }
 
@@ -181,6 +183,8 @@ export function runChecks(text: string, ctx: CheckCtx): Issue[] {
 
   // Target
   if (!TARGET_RE.test(t)) add('target', 'warn', 'No clear target or next step');
+  if (ctx.unreviewedTarget?.trim())
+    add('followup', 'info', "Last time's target has no verdict yet; mark it above the notes so drafts follow it up", `“${ctx.unreviewedTarget.trim()}”`);
 
   // Repetition across the set and against last time
   const names = ctx.roster.flatMap((p) => [p.forename, p.preferred, p.surname]).filter(Boolean);

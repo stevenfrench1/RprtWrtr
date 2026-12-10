@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Sel } from '../App';
 import { db, ensureReports, today, uid } from '../db';
-import { notesFor, previousReports, subjectReports } from '../lib/brief';
-import { lastTarget, measure, runChecks, worst, type Issue } from '../lib/checks';
+import { gradesBefore, lastTargetFor, notesFor, previousReports, subjectReports } from '../lib/brief';
+import { measure, runChecks, worst, type Issue } from '../lib/checks';
+import { gradeChanges, targetOf } from '../lib/progress';
 import { learnLesson, personalise, phraseBank } from '../lib/voice';
-import { fullName, KIND_LABEL, knownAs, type Cycle, type Group, type Pupil, type Report } from '../types';
-import { byName, copyText, Icon, Seg, useData } from '../ui';
+import { fullName, KIND_LABEL, knownAs, VERDICT_LABEL, type Cycle, type Group, type Pupil, type Report, type Verdict } from '../types';
+import { byName, Change, Commit, copyText, Icon, Seg, useData } from '../ui';
+import { FollowedUp, WithTarget } from './History';
 import { DraftDialog } from './Draft';
 import { PronounControl } from './Pronouns';
 
@@ -37,17 +39,19 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
     const m = new Map<string, Issue[]>();
     if (!cycle || !group) return m;
     for (const { r, p } of rows) {
+      const last = lastTargetFor(d, r, cycle);
       m.set(
         r.id,
         runChecks(r.text, {
           pupil: p, roster, limit: cycle.limits[group.kind], kind: group.kind, banned: d.settings.voice.banned,
           others: rows.filter((x) => x.r.id !== r.id).map((x) => ({ name: knownAs(x.p), text: x.r.text })),
-          previous: previousReports(d, r, cycle)[0]?.text,
+          previous: last?.prev.text,
+          unreviewedTarget: last && !last.review ? last.target : undefined,
         }),
       );
     }
     return m;
-  }, [rows, cycle, group, d.settings.voice.banned]); // eslint-disable-line
+  }, [rows, cycle, group, d.settings.voice.banned, d.reports]); // eslint-disable-line
 
   if (!cycle || !group)
     return (
@@ -139,7 +143,7 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
             <div className="body">
               {(tab === 'checks' || (tab === 'subjects' && !hasSubjects)) && <Checks issues={issues.get(active.r.id) ?? []} report={active.r} />}
               {tab === 'then' && <ThenNow report={active.r} pupil={active.p} cycle={cycle} />}
-              {tab === 'subjects' && hasSubjects && <Subjects report={active.r} />}
+              {tab === 'subjects' && hasSubjects && <Subjects report={active.r} cycle={cycle} />}
               {tab === 'phrases' && <Phrases report={active.r} pupil={active.p} onInsert={() => setRev(rev + 1)} />}
             </div>
           </>
@@ -256,6 +260,8 @@ function Desk(props: { cycle: Cycle; group: Group; report: Report; pupil: Pupil;
           </button>
         </div>
 
+        <LastTarget report={r} cycle={cycle} />
+
         <div className="evidence">
           <div className="spread">
             <h3>Notes this term</h3>
@@ -326,17 +332,85 @@ function Checks({ issues, report }: { issues: Issue[]; report: Report }) {
   );
 }
 
-function GradeLine({ g }: { g: Record<string, string> }) {
+function GradeLine({ g, before }: { g: Record<string, string>; before?: Record<string, string> }) {
+  const d = useData();
   const e = Object.entries(g).filter(([, v]) => v);
-  return e.length ? <span className="muted">{e.map(([k, v]) => `${k} ${v}`).join(' · ')}</span> : null;
+  const changes = new Map(gradeChanges(g, before ?? {}, d.settings.gradeScales).map((c) => [c.key, c]));
+  return e.length ? (
+    <span className="muted">
+      {e.map(([k, v], i) => {
+        const c = changes.get(k);
+        return <span key={k}>{i > 0 && ' · '}{k} {v}{c && <Change dir={c.dir} before={c.before} />}</span>;
+      })}
+    </span>
+  ) : null;
+}
+
+const VERDICTS = (Object.keys(VERDICT_LABEL) as Verdict[]).map((v) => [v, VERDICT_LABEL[v]] as [Verdict | '', string]);
+
+/** Last report's target beside the new one, with the teacher's verdict on it, which goes into the next draft. */
+function LastTarget({ report: r, cycle }: { report: Report; cycle: Cycle }) {
+  const d = useData();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const last = lastTargetFor(d, r, cycle);
+  if (!last) return null;
+  const { prev, target, review } = last;
+  const save = async (text: string) => {
+    const t = text.trim();
+    await db.reports.update(prev.id, { target: t });
+    if (review) await db.reports.update(r.id, { review: t ? { ...review, target: t } : undefined });
+    setEditing(false);
+  };
+  const judge = (v: Verdict | '') =>
+    db.reports.update(r.id, { review: v && v !== review?.verdict ? { from: prev.id, target, verdict: v, note: review?.note ?? '' } : undefined });
+  return (
+    <div className="evidence target">
+      <div className="spread">
+        <h3>Last time's target<small>{last.cycle}{!prev.mine && prev.author ? ` · ${prev.author}` : ''}</small></h3>
+        {!editing && (
+          <button className="btn ghost sm" onClick={() => { setDraft(target); setEditing(true); }}
+            title={target ? 'The app picked this sentence out of the last report; correct it if it chose wrongly' : 'Type the target the last report set'}>
+            {target ? 'Correct' : 'Add it'}
+          </button>
+        )}
+      </div>
+      {editing ? (
+        <form className="row" style={{ margin: '6px 0' }} onSubmit={(e) => { e.preventDefault(); save(draft); }}>
+          <input type="text" className="grow" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)}
+            placeholder="The target as set last time; leave empty if there was none" />
+          <button className="btn sm primary">Save</button>
+          <button type="button" className="btn sm ghost" onClick={() => setEditing(false)}>Cancel</button>
+        </form>
+      ) : target ? (
+        <p className="past">{target}</p>
+      ) : (
+        <p className="muted small" style={{ margin: '6px 0' }}>No target found in the {last.cycle} report.</p>
+      )}
+      {target && !editing && (
+        <div className="stack" style={{ gap: 6 }}>
+          <div className="row">
+            <Seg<Verdict | ''> value={review?.verdict ?? ''} onChange={judge} options={VERDICTS} />
+            {!review && <span className="muted small">Was it met? Your answer goes into the next draft.</span>}
+          </div>
+          {review && (
+            <Commit value={review.note} placeholder="What shows it? (optional; goes into the draft)"
+              onCommit={(v) => db.reports.update(r.id, { review: { ...review, note: v.trim() } })} />
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function ThenNow({ report, pupil, cycle }: { report: Report; pupil: Pupil; cycle: Cycle }) {
   const d = useData();
   const prev = previousReports(d, report, cycle);
-  const target = prev[0] ? lastTarget(prev[0].text) : '';
-  const keys = [...new Set([report, ...prev].flatMap((r) => Object.keys(r.grades)))];
+  const graded = [report, ...prev];
+  const keys = [...new Set(graded.flatMap((r) => Object.keys(r.grades)))];
   const series = [...prev.slice(0, 4)].reverse();
+  const before = gradesBefore(d, report, cycle);
+  const changes = new Map(gradeChanges(report.grades, before?.grades ?? {}, d.settings.gradeScales).map((c) => [c.key, c]));
   const elsewhere = d.reports
     .filter((x) => x.pupilId === pupil.id && x.text.trim() && x.id !== report.id && !prev.includes(x) && (d.cycleMap.get(x.cycleId)?.date ?? '') < cycle.date)
     .sort((a, b) => (d.cycleMap.get(b.cycleId)?.date ?? '').localeCompare(d.cycleMap.get(a.cycleId)?.date ?? ''));
@@ -344,27 +418,28 @@ function ThenNow({ report, pupil, cycle }: { report: Report; pupil: Pupil; cycle
     return <p className="muted">No earlier reports for {knownAs(pupil)}. Import past reports from iSAMS and they will appear here beside the new one.</p>;
   return (
     <>
-      {target && (
-        <div className="callout">
-          <h3 style={{ color: 'inherit', marginBottom: 4 }}>Last time's target</h3>
-          <span className="past" style={{ color: 'inherit' }}>{target}</span>
-          <div className="small" style={{ marginTop: 4 }}>Has {knownAs(pupil)} acted on it? Parents notice when a target is followed up.</div>
-        </div>
-      )}
       {keys.length > 0 && series.length > 0 && (
         <table className="gradegrid">
           <thead><tr><th /> {series.map((r) => <th key={r.id}>{d.cycleMap.get(r.cycleId)?.name.replace(/\s*\(demo\)/, '')}</th>)}<th>Now</th></tr></thead>
           <tbody>
-            {keys.map((k) => (
-              <tr key={k}><td>{k}</td>{series.map((r) => <td key={r.id}>{r.grades[k] || '–'}</td>)}<td><b>{report.grades[k] || '–'}</b></td></tr>
-            ))}
+            {keys.map((k) => {
+              const c = changes.get(k);
+              return (
+                <tr key={k}>
+                  <td>{k}</td>
+                  {series.map((r) => <td key={r.id}>{r.grades[k] || '–'}</td>)}
+                  <td><b>{report.grades[k] || '–'}</b>{c && <Change dir={c.dir} before={c.before} />}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}
       {prev.map((r) => (
         <div key={r.id}>
-          <div className="past-h"><b>{d.cycleMap.get(r.cycleId)?.name}</b><GradeLine g={r.grades} /></div>
-          <p className="past">{r.text}</p>
+          <div className="past-h"><b>{d.cycleMap.get(r.cycleId)?.name}{!r.mine && r.author ? ` · ${r.author}` : ''}</b><GradeLine g={r.grades} /></div>
+          <p className="past"><WithTarget text={r.text} target={targetOf(r)} /></p>
+          <FollowedUp d={d} report={r} />
         </div>
       ))}
       {elsewhere.length > 0 && <h3>Other earlier reports</h3>}
@@ -378,7 +453,7 @@ function ThenNow({ report, pupil, cycle }: { report: Report; pupil: Pupil; cycle
   );
 }
 
-function Subjects({ report }: { report: Report }) {
+function Subjects({ report, cycle }: { report: Report; cycle: Cycle }) {
   const d = useData();
   const list = subjectReports(d, report);
   if (!list.length)
@@ -387,7 +462,7 @@ function Subjects({ report }: { report: Report }) {
     <>
       {list.map((r) => (
         <div key={r.id}>
-          <div className="past-h"><b>{r.subject || 'Subject'}</b><GradeLine g={r.grades} /></div>
+          <div className="past-h"><b>{r.subject || 'Subject'}</b><GradeLine g={r.grades} before={gradesBefore(d, r, cycle)?.grades} /></div>
           <p className="past">{r.text}</p>
         </div>
       ))}

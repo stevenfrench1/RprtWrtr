@@ -1,13 +1,19 @@
-import type { Kind, Limit, Note, Pupil, Voice } from '../types';
+import type { GradeScale, Kind, Limit, Note, Pupil, Verdict, Voice } from '../types';
 import { AI_TELLS } from './checks';
+import { describeGrades, scaleFor, scaleWords } from './progress';
 import { makeMasker, pronouns, type Masker } from './pseudo';
 
 export interface PupilBrief {
   pupil: Pupil;
   grades: Record<string, string>;
+  /** Grades in the last report that had any, to mark what has changed. */
+  before?: Record<string, string>;
+  beforeCycle?: string;
   notes: Note[];
-  previous: { cycle: string; text: string; grades: Record<string, string> }[];
-  others: { subject: string; text: string; grades: Record<string, string> }[];
+  previous: { cycle: string; text: string; grades: Record<string, string>; mine?: boolean }[];
+  /** The target set in the last report, and my verdict on it if I have given one. */
+  target?: { cycle: string; text: string; mine?: boolean; verdict?: Verdict; note?: string };
+  others: { subject: string; text: string; grades: Record<string, string>; before?: Record<string, string> }[];
   current?: string;
 }
 
@@ -23,8 +29,17 @@ export interface PromptInput {
   briefs: PupilBrief[];
   everyone: Pupil[];
   hideWords: string;
+  /** Which way numeric grade headings run, by lower-cased heading. */
+  scales?: Record<string, GradeScale>;
   instruction?: string;
 }
+
+const VERDICT_WORDS: Record<Verdict, string> = {
+  met: 'met',
+  partly: 'partly met',
+  not: 'not yet met',
+  unsure: 'too early to say; do not claim that it has or has not been met',
+};
 
 const gradeLine = (g: Record<string, string>) =>
   Object.entries(g)
@@ -104,7 +119,7 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
     '',
     `Honesty. Where the grades or notes show a problem, say so plainly and kindly; do not soften it into nothing or bury it under praise. The grades appear elsewhere on the report, so refer to what lies behind them rather than reciting them.`,
     '',
-    `Continuity. Where an earlier report set a target, say whether the pupil has acted on it, if my notes or grades let you judge. Do not reuse wording from the earlier report; a parent may read the two side by side.`,
+    `Continuity. Where I have given the target from the last report, say how the pupil has got on with it. If I have given my judgement on it, keep to that judgement and use any detail I added; if I have not, judge from my notes and grades, and if they do not show it, leave it out rather than guess. Where a grade has risen or fallen since the last report and it matters, say so in words rather than reciting the grades. Do not reuse wording from the earlier report; a parent may read the two side by side.`,
     '',
     `Variety. These reports go home together and are compared in the car park. No two should open the same way or follow the same skeleton, and a phrase used in one should not turn up in another. Where my own habits above are fixed (how I open, how I close), keep to them and find the variety in what comes next.`,
     '',
@@ -115,25 +130,39 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
     '',
   );
 
+  // Say which way numeric headings run, for the headings in this batch the teacher has set.
+  const headings = new Set(
+    input.briefs.flatMap((b) => [b.grades, b.before ?? {}, ...b.previous.map((x) => x.grades), ...b.others.flatMap((o) => [o.grades, o.before ?? {}])].flatMap((g) => Object.keys(g))),
+  );
+  const legend = [...new Map([...headings].map((k) => [k.trim().toLowerCase(), k.trim()])).values()]
+    .filter((k) => scaleFor(input.scales, k))
+    .map((k) => scaleWords(k, scaleFor(input.scales, k)!));
+  if (legend.length) L.push(`How to read the grades. ${legend.join('. ')}.`, '');
+
   L.push('<pupils>');
   for (const b of input.briefs) {
     const p = b.pupil;
     const m = (t: string) => masker.mask(t, p);
     L.push(`<pupil id="${masker.token(p.id)}" pronouns="${pronouns(p.gender)}"${p.year ? ` year="${p.year}"` : ''}>`);
-    const g = gradeLine(b.grades);
-    if (g) L.push(`Grades this time: ${g}`);
+    const g = describeGrades(b.grades, b.before, input.scales);
+    if (g) L.push(`Grades this time${b.before && b.beforeCycle ? ` (compared with ${b.beforeCycle})` : ''}: ${g}`);
     if (b.notes.length) {
       L.push('My notes this term:');
       for (const n of b.notes) L.push(`- ${n.date ? `(${n.date}) ` : ''}${m(n.text)}`);
     } else L.push('My notes this term: none recorded.');
     for (const pr of b.previous) {
       const pg = gradeLine(pr.grades);
-      L.push(`My earlier report (${pr.cycle})${pg ? ` [${pg}]` : ''}: ${m(pr.text)}`);
+      L.push(`${pr.mine === false ? 'Earlier report by another teacher' : 'My earlier report'} (${pr.cycle})${pg ? ` [${pg}]` : ''}: ${m(pr.text)}`);
+    }
+    if (b.target) {
+      L.push(`Target set in ${b.target.mine === false ? 'the' : 'my'} ${b.target.cycle} report: ${m(b.target.text)}`);
+      if (b.target.verdict)
+        L.push(`My judgement on that target: ${VERDICT_WORDS[b.target.verdict]}.${b.target.note?.trim() ? ` ${m(b.target.note.trim())}` : ''}`);
     }
     if (b.others.length) {
-      L.push('Subject reports this cycle:');
+      L.push(`Subject reports this cycle${b.others.some((o) => o.before) ? ' (grade changes are against each subject\'s last report)' : ''}:`);
       for (const o of b.others) {
-        const og = gradeLine(o.grades);
+        const og = describeGrades(o.grades, o.before, input.scales);
         L.push(`- ${o.subject || 'Subject'}${og ? ` [${og}]` : ''}: ${m(o.text)}`);
       }
     }

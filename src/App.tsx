@@ -5,6 +5,7 @@ import { Home } from './pages/Home';
 import { ImportPage } from './pages/Import';
 import { ExportPage } from './pages/Export';
 import { NotesPage } from './pages/Notes';
+import { ProgressPage } from './pages/Progress';
 import { PupilsPage } from './pages/Pupils';
 import { SettingsPage } from './pages/Settings';
 import { VoicePage } from './pages/Voice';
@@ -15,6 +16,7 @@ import { byName, DataCtx, Dialog, Field, Icon, type Data } from './ui';
 const NAV: [string, string, string][] = [
   ['home', 'Home', 'home'],
   ['write', 'Write', 'pen'],
+  ['progress', 'Progress', 'chart'],
   ['notes', 'Notes', 'note'],
   ['pupils', 'Pupils and sets', 'people'],
   ['voice', 'My voice', 'voice'],
@@ -165,6 +167,7 @@ export function App() {
         <main className="main">
           {page === 'home' && <Home setSel={setSel} />}
           {page === 'write' && <Write sel={sel} setSel={setSel} />}
+          {page === 'progress' && <ProgressPage sel={sel} setSel={setSel} />}
           {page === 'notes' && <NotesPage />}
           {page === 'pupils' && <PupilsPage />}
           {page === 'voice' && <VoicePage />}
