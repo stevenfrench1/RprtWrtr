@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { db, newCycle, saveSettings } from '../db';
+import { db, importedCycle, saveSettings } from '../db';
 import { importReports, importRoster } from '../lib/importer';
 import { autoMap, classify, parseFile, parseText, signature, TARGET_LABEL, toRows, type Sheet, type Target } from '../lib/isams';
 import { isDocument, readDocument, type Line } from '../lib/docs';
@@ -164,7 +164,7 @@ export function ImportPage() {
         let cycleId = cycleChoice;
         if (cycleChoice === '@column') cycleId = '';
         if (cycleChoice === '@new') {
-          const c = newCycle(newName.trim(), undefined, !d.cycles.length, d.settings.templates.find((t) => t.id === tplId)?.limits);
+          const c = importedCycle(newName.trim(), !d.cycles.length, d.settings.templates.find((t) => t.id === tplId)?.limits);
           await db.cycles.add(c);
           cycleId = c.id;
         }

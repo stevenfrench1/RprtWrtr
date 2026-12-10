@@ -16,7 +16,7 @@ export function Home({ setSel }: { setSel: (s: Sel) => void }) {
   const name = d.settings.voice.teacherName.split(' ')[0];
   const hello = `Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}${name ? `, ${name}` : ''}`;
   const days = d.settings.lastBackup ? Math.floor((Date.now() - Date.parse(d.settings.lastBackup)) / 864e5) : -1;
-  const mineFinal = d.reports.filter((r) => r.mine && r.status === 'final' && r.text.trim()).length + d.samples.length;
+  const mineFinal = d.reports.filter((r) => r.mine && r.status === 'final' && r.text.trim()).length + d.samples.filter((s) => s.role !== 'notes').length;
   const voiceSet = !!(d.settings.voice.opening || d.settings.voice.favourites || d.settings.voice.banned || d.settings.voice.extra);
 
   // Pupils can arrive without a set (with past reports, say); writing needs one, so that counts as not done.

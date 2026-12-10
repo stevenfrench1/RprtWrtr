@@ -427,11 +427,11 @@ function LengthMeter({ m, setup }: { m: ReturnType<typeof measure>; setup: Rule 
     <span className="row" style={{ gap: 8, flexWrap: 'nowrap' }}
       title={`${m.min ? `Minimum ${m.min}, ` : ''}maximum ${m.max}, hard limit ${m.hard} ${m.unit}${say ? `; this is ${say}` : ''}`}>
       <span className="lenbar" aria-hidden>
-        <i className={m.state} style={{ width: at(m.n) }} />
+        <i className={`is-${m.state}`} style={{ width: at(m.n) }} />
         {m.min > 0 && <b style={{ left: at(m.min) }} />}
         {m.hard > m.max && <b style={{ left: at(m.max) }} />}
       </span>
-      <span className={`meter ${m.state}`}>{m.n} / {setup.hardMin && m.min ? `${m.min}–` : ''}{m.max} {unit}{m.state === 'over' ? ' · over the hard limit' : ''}</span>
+      <span className={`meter is-${m.state}`}>{m.n} / {setup.hardMin && m.min ? `${m.min}–` : ''}{m.max} {unit}{m.state === 'over' ? ' · over the hard limit' : ''}</span>
     </span>
   );
 }
