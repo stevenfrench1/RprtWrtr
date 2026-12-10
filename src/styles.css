@@ -157,10 +157,10 @@ tr.click:hover td { background: #fbfaf8; }
 .lenbar i.short, .lenbar i.long { background: #c98a1b; }
 .lenbar i.over { background: var(--error); }
 .lenbar b { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: #8a8f96; border-radius: 1px; }
-.guide { margin: 0 0 8px; padding: 6px 10px; border-radius: 6px; background: #f3f1ec; color: #3b4047; }
+.guide { margin: 0 0 8px; padding: 5px 6px 5px 10px; border-radius: 6px; background: #f3f1ec; color: #3b4047; align-items: flex-start; }
 .guide b { font-weight: 600; }
 .wbar { flex-wrap: wrap; }
-.wbar select[aria-label='Cycle'] { max-width: 190px; text-overflow: ellipsis; }
+.wbar select[aria-label='Cycle'], .wbar select[aria-label='Set'] { max-width: 190px; text-overflow: ellipsis; }
 .write-empty { grid-column: 1 / -1; overflow: auto; padding: 40px; }
 .write-empty .empty { max-width: 620px; margin: 0 auto; }
 
@@ -231,3 +231,27 @@ table.rules .num input { width: 84px; }
 .dropveil p { opacity: 0.9; }
 .docseg textarea { font: 15px/1.5 var(--serif); width: 100%; }
 .docseg select { max-width: 240px; }
+
+/* Academic picture: a pupil's grades across subjects, 1 best to 5 weakest */
+.acad { margin: 18px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.acad > p { margin-top: 6px; }
+.acad details { margin-top: 8px; }
+.acad summary { cursor: pointer; color: var(--muted); }
+.heads { list-style: none; margin: 8px 0 6px; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.heads li { font-size: 13.5px; color: var(--muted); }
+.heads li.on { color: var(--ink); }
+.heads label.check { align-items: flex-start; }
+.heads label.check input { margin-top: 4px; }
+.heads .head { display: inline-flex; gap: 8px; align-items: baseline; }
+.heads .pill { flex: none; min-width: 62px; justify-content: center; }
+.linkish { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; font-size: inherit; }
+/* Diverging tint around the usual 3: green arm for 1-2, warm arm for 4-5. The number is always printed. */
+.gradegrid.tint { width: auto; min-width: 100%; margin-top: 6px; }
+.gradegrid.tint td { border-bottom: 2px solid var(--surface); font-variant-numeric: tabular-nums; }
+.gradegrid.tint td.g1 { background: #bcdccb; font-weight: 600; }
+.gradegrid.tint td.g2 { background: #e1efe8; }
+.gradegrid.tint td.g4 { background: #f5dcc8; }
+.gradegrid.tint td.g5 { background: #eebd9e; font-weight: 600; }
+.gradegrid.tint th { text-transform: none; letter-spacing: 0; font-size: 12px; padding: 4px 6px; }
+.gradegrid.tint td { padding: 3px 6px; }
+.gradegrid.tint td:first-child { white-space: nowrap; }

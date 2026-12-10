@@ -126,6 +126,8 @@ export interface Report {
   status: Status;
   copied: boolean;
   updatedAt: number;
+  /** For tutor and houseparent reports: the academic headlines the teacher ticked. Unset means the app's own pick. */
+  focus?: string[];
 }
 
 export interface Note {

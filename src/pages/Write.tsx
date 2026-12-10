@@ -8,6 +8,7 @@ import { fullName, gradeList, KIND_LABEL, KINDS, knownAs, rules, ruleSummary, ty
 import { byName, copyText, Icon, Seg, useData } from '../ui';
 import { CycleDialog } from './Cycle';
 import { DraftDialog } from './Draft';
+import { AcademicPicture, GradePaste } from './Grades';
 import { PronounControl } from './Pronouns';
 
 type Tab = 'checks' | 'then' | 'subjects' | 'phrases';
@@ -26,6 +27,7 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   const [filter, setFilter] = useState<'all' | 'open'>('all');
   const [tab, setTab] = useState<Tab>('checks');
   const [drafting, setDrafting] = useState<'set' | 'one' | null>(null);
+  const [pasting, setPasting] = useState(false);
   const [editing, setEditing] = useState<'edit' | 'new' | null>(null);
   const [rev, setRev] = useState(0);
 
@@ -83,6 +85,7 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
     if (next && group) setSel({ ...sel, cycleId: cycle.id, groupId: group.id, pupilId: next.p.id });
   };
   const hasSubjects = kind !== 'subject';
+  const hasNext = !!active && rows.findIndex((x) => x.r.id === active.r.id) < rows.length - 1;
   const pickKind = (k: Kind) => setSel({ cycleId: cycle.id, groupId: d.groups.find((g) => g.kind === k)?.id ?? '', pupilId: '', kind: k });
 
   return (
@@ -106,8 +109,9 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
           </>
         )}
         <div className="grow" />
-        <button className="btn ghost sm" onClick={() => setEditing('edit')} title={`${KIND_LABEL[kind]} settings for ${cycle.name}; click to change`}>
-          <Icon name="cog" size={13} /> {ruleSummary(setup, true)}
+        <button className="btn ghost sm" onClick={() => setEditing('edit')} aria-label="Cycle settings"
+          title={`${KIND_LABEL[kind]} reports in ${cycle.name}: ${ruleSummary(setup)}. Click to change the cycle's settings.`}>
+          <Icon name="cog" size={15} />
         </button>
         <button className="btn primary" onClick={() => setDrafting('set')} disabled={!rows.length}>
           <Icon name="spark" /> Draft the set
@@ -158,7 +162,7 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
 
           {active ? (
             <Desk key={`${active.r.id}:${rev}`} cycle={cycle} group={group} setup={setup} report={active.r} pupil={active.p}
-              issues={issues.get(active.r.id) ?? []} move={move} onRedraft={() => setDrafting('one')} />
+              issues={issues.get(active.r.id) ?? []} move={move} onRedraft={() => setDrafting('one')} onPasteGrades={() => setPasting(true)} onSettings={() => setEditing('edit')} />
           ) : <div className="desk" />}
 
           <div className="panel">
@@ -183,6 +187,9 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
             )}
           </div>
 
+          {pasting && active && (
+            <GradePaste key={active.p.id} pupil={active.p} cycle={cycle} onClose={() => setPasting(false)} next={hasNext ? () => move(1) : undefined} />
+          )}
           {drafting && active && (
             <DraftDialog cycle={cycle} group={group} reports={rows.map((x) => x.r)} single={drafting === 'one' ? active.r : undefined}
               onClose={() => setDrafting(null)} onApplied={() => setRev((r) => r + 1)} />
@@ -194,7 +201,7 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   );
 }
 
-function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; pupil: Pupil; issues: Issue[]; move: (n: number) => void; onRedraft: () => void }) {
+function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; pupil: Pupil; issues: Issue[]; move: (n: number) => void; onRedraft: () => void; onPasteGrades: () => void; onSettings: () => void }) {
   const d = useData();
   const { report: r, pupil: p, cycle, group, setup } = props;
   const [text, setText] = useState(r.text);
@@ -299,6 +306,8 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
           </button>
         </div>
 
+        {group.kind !== 'subject' && <AcademicPicture pupil={p} cycle={cycle} report={r} onPaste={props.onPasteGrades} />}
+
         <div className="evidence">
           <div className="spread">
             <h3>Notes this term</h3>
@@ -328,7 +337,13 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
           </div>
         )}
 
-        {setup.guidance.trim() && <p className="guide small"><b>This cycle:</b> {setup.guidance.trim()}</p>}
+        <div className="guide small spread">
+          <span>
+            <b>This cycle:</b> {ruleSummary(setup)}{setup.target === 'required' ? ', target required' : setup.target === 'off' ? ', no target needed' : ''}{setup.paragraphs ? ', paragraphs allowed' : ''}
+            {setup.guidance.trim() && <span className="muted"> · {setup.guidance.trim()}</span>}
+          </span>
+          <button className="btn ghost sm" onClick={props.onSettings}>Change</button>
+        </div>
         <div className="paper">
           <textarea ref={ta} value={text} lang="en-GB" spellCheck autoFocus onChange={(e) => change(e.target.value)} onBlur={flush}
             placeholder={`Write ${knownAs(p)}'s report here, or use Draft the set for a first version in your voice.`} />
