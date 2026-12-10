@@ -19,6 +19,8 @@ export interface Data {
   /** Files dropped anywhere in the app, waiting for the import screen to take them one at a time. */
   incoming: File[];
   takeIncoming: () => void;
+  /** Queue files for the import screen, as a drop does. */
+  addIncoming: (files: File[]) => void;
   /** A backup file dropped on the app, waiting for its passphrase in Settings. */
   restoreFile: File | null;
   setRestoreFile: (f: File | null) => void;
@@ -44,6 +46,7 @@ const PATHS: Record<string, string> = {
   spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z',
   arrow: 'M5 12h14m0 0-5-5m5 5-5 5',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+  alert: 'M12 9v4m0 4h.01M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0',
 };
 
 export function Icon({ name, size = 16 }: { name: string; size?: number }) {

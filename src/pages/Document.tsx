@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { db, newCycle } from '../db';
+import { db, newCycle, today } from '../db';
 import { importReports } from '../lib/importer';
-import type { Row } from '../lib/isams';
+import { guessDate, type Row } from '../lib/isams';
 import type { Line } from '../lib/docs';
 import { segment } from '../lib/segment';
 import { KIND_LABEL, type Kind } from '../types';
@@ -64,7 +64,7 @@ export function DocumentReview(props: { name: string; lines: Line[]; onDone: (ms
     try {
       let cycleId = cycleChoice;
       if (cycleChoice === '@new') {
-        const c = newCycle(newName.trim(), undefined, !d.cycles.length, d.settings.templates.find((t) => t.id === tplId)?.limits);
+        const c = newCycle(newName.trim(), guessDate(newName, today()), !d.cycles.length, d.settings.templates.find((t) => t.id === tplId)?.limits);
         await db.cycles.add(c);
         cycleId = c.id;
       }

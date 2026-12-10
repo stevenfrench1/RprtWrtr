@@ -101,6 +101,10 @@ export interface Sheet {
   name: string;
   headers: string[];
   rows: string[][];
+  /** Any title lines above the column headings, such as "Lent 2026 Reports: 9H2". */
+  title?: string;
+  /** The workbook tab this came from, when the file had more than one. */
+  tab?: string;
 }
 
 function tidy(matrix: unknown[][], name: string): Sheet {
@@ -110,22 +114,91 @@ function tidy(matrix: unknown[][], name: string): Sheet {
   // iSAMS exports sometimes carry a title line; the header is the first row with 2+ filled cells.
   const start = Math.max(0, rows.findIndex((r) => r.filter(Boolean).length >= 2));
   const headers = (rows[start] ?? []).map((h, i) => h || `Column ${i + 1}`);
-  return { name, headers, rows: rows.slice(start + 1) };
+  const title = rows.slice(0, start).map((r) => r.filter(Boolean).join(' ')).join(' · ');
+  return { name, headers, rows: rows.slice(start + 1), ...(title ? { title } : {}) };
 }
 
 export function parseText(text: string, name = 'Pasted data'): Sheet {
-  const res = Papa.parse<string[]>(text.replace(/^﻿/, ''), { skipEmptyLines: true });
+  const res = Papa.parse<string[]>(text.replace(/^\ufeff/, ''), { skipEmptyLines: true });
   return tidy(res.data, name);
 }
 
-export async function parseFile(file: File): Promise<Sheet> {
+/** Read a CSV or Excel file. A workbook can give several sheets, one per tab that needs importing on its own. */
+export async function readSheets(file: File): Promise<Sheet[]> {
   if (/\.(xlsx|xlsm|xls)$/i.test(file.name)) {
     const XLSX = await import('xlsx');
     const wb = XLSX.read(await file.arrayBuffer());
-    const ws = wb.Sheets[wb.SheetNames[0]];
-    return tidy(XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' }) as unknown[][], file.name);
+    const tabs = wb.SheetNames.map((tab) => ({
+      ...tidy(XLSX.utils.sheet_to_json(wb.Sheets[tab], { header: 1, raw: false, defval: '' }) as unknown[][], file.name),
+      tab,
+    }));
+    return combineTabs(tabs, file.name);
   }
-  return parseText(await file.text(), file.name);
+  return [parseText(await file.text(), file.name)];
+}
+
+const DEFAULT_TAB = /^(sheet|tab|worksheet|page)\s*\d*$/i;
+const TERM = /(?<![a-z])(michaelmas|lent|summer|autumn|spring|trinity|hilary|advent|christmas|easter|interim|end[ -]of[ -]year)(?![a-z])/i;
+const YEAR = /20\d{2}(?:\s*[-/]\s*\d{2,4})?/;
+
+/**
+ * Join the tabs of a workbook. Tabs with the same columns become one import; where the
+ * tab names say something (a set code, or a cycle such as "Lent 2026") and no column
+ * already holds it, the tab name is kept as an extra column. Tabs laid out differently
+ * are returned separately, to be imported one after another.
+ */
+export function combineTabs(tabs: Sheet[], fileName: string): Sheet[] {
+  const headed = tabs.filter((t) => t.headers.length);
+  if (headed.length <= 1) return [{ ...(headed[0] ?? tabs[0] ?? { name: fileName, headers: [], rows: [] }), tab: undefined }];
+  const filled = headed.filter((t) => t.rows.length);
+  const pool = filled.length ? filled : headed.slice(0, 1);
+  if (pool.length === 1) return [{ ...pool[0], tab: undefined }];
+  const sig = signature(pool[0].headers);
+  if (!pool.every((t) => signature(t.headers) === sig)) return pool.map((t) => ({ ...t, name: `${fileName}: ${t.tab}` }));
+
+  const names = pool.map((t) => t.tab ?? '');
+  const mapped = new Set(Object.values(autoMap(pool[0].headers)));
+  const meaningful = names.every((n) => n.trim() && !DEFAULT_TAB.test(n.trim()));
+  let extra = '';
+  if (meaningful && names.every((n) => TERM.test(n) || YEAR.test(n))) extra = mapped.has('cycle') ? '' : 'Report cycle';
+  else if (meaningful) extra = mapped.has('set') ? '' : 'Set';
+  const width = pool[0].headers.length;
+  const pad = (r: string[]) => [...r, ...Array(Math.max(0, width - r.length)).fill('')].slice(0, width);
+  return [{
+    name: `${fileName} (${pool.length} tabs)`,
+    headers: extra ? [...pool[0].headers, extra] : pool[0].headers,
+    rows: pool.flatMap((t, i) => t.rows.map((r) => (extra ? [...pad(r), names[i]] : r))),
+    ...(pool[0].title ? { title: pool[0].title } : {}),
+  }];
+}
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** A cycle name such as "Lent 2026" read from a title line or a file name; '' when there is no term and year. */
+export function guessCycleName(...texts: (string | undefined)[]): string {
+  for (const raw of texts) {
+    if (!raw) continue;
+    const t = raw.replace(/\.[a-z0-9]{2,4}$/i, '').replace(/_+/g, ' ');
+    const term = t.match(TERM);
+    const year = t.match(YEAR);
+    if (term && year) return `${cap(term[1].replace(/-/g, ' ').toLowerCase())} ${year[0].replace(/\s+/g, '')}`;
+  }
+  return '';
+}
+
+/** Whether two cycle names mean the same round of reports, so "Lent 2025-26" finds "Lent 2026". */
+export function sameCycle(a: string, b: string): boolean {
+  if (a.trim().toLowerCase() === b.trim().toLowerCase()) return true;
+  const ga = guessCycleName(a);
+  const gb = guessCycleName(b);
+  const term = (g: string) => g.replace(/\s*20\d.*$/, '').toLowerCase();
+  return !!ga && !!gb && term(ga) === term(gb) && guessDate(ga, '') === guessDate(gb, '');
+}
+
+/** A set code such as 9H2 or 10A1 in a file name, offered as the set name when the file has no set column. */
+export function setFromName(name: string): string {
+  const m = name.replace(/\.[a-z0-9]{2,4}$/i, '').match(/(?<![a-z0-9])(\d{1,2}(?!st|nd|rd|th)[a-z]{1,3}\d{0,2}(?:\/[a-z]{1,4}\d{0,2})?)(?![a-z0-9])/i);
+  return m ? m[1] : '';
 }
 
 export interface Row {

@@ -86,6 +86,7 @@ export function App() {
     };
   }, []);
   const takeIncoming = useCallback(() => setIncoming((q) => q.slice(1)), []);
+  const addIncoming = useCallback((files: File[]) => setIncoming((q) => [...q, ...files]), []);
 
   useEffect(() => {
     const h = () => setRoute(location.hash.slice(2) || 'home');
@@ -126,9 +127,9 @@ export function App() {
       go,
       toast: setToast,
       quickNote: (id) => setNoteFor(id ?? ''),
-      incoming, takeIncoming, restoreFile, setRestoreFile,
+      incoming, takeIncoming, addIncoming, restoreFile, setRestoreFile,
     };
-  }, [pupils, groups, cycles, reports, notes, lessons, stored, go, incoming, takeIncoming, restoreFile]);
+  }, [pupils, groups, cycles, reports, notes, lessons, stored, go, incoming, takeIncoming, addIncoming, restoreFile]);
 
   if (!data) return null;
   const page = route.split('?')[0];

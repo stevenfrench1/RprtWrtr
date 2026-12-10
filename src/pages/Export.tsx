@@ -8,18 +8,26 @@ export function ExportPage() {
   const d = useData();
   const [mode, setMode] = useState<'file' | 'copy'>('file');
   const [cycleId, setCycleId] = useState(d.current?.id ?? '');
-  const [groupId, setGroupId] = useState('');
+  const [pickedGroup, setGroupId] = useState('');
   const cfg = d.settings.exportCfg;
   const set = (patch: Partial<ExportCfg>) => saveSettings({ exportCfg: { ...cfg, ...patch } });
   const cycle = d.cycleMap.get(cycleId) ?? d.current;
 
-  const reports = useMemo(
-    () => d.reports.filter((r) => r.mine && r.cycleId === cycle?.id && r.groupId && (!groupId || r.groupId === groupId) && d.groupMap.has(r.groupId)),
-    [d.reports, cycle?.id, groupId, d.groupMap],
+  // Only the sets you have reports for in this cycle, each with how far it has got.
+  const inCycle = useMemo(
+    () => d.reports.filter((r) => r.mine && r.cycleId === cycle?.id && r.groupId && d.groupMap.has(r.groupId) && d.pupilMap.has(r.pupilId)),
+    [d.reports, cycle?.id, d.groupMap, d.pupilMap],
   );
+  const sets = d.groups
+    .map((g) => ({ g, all: inCycle.filter((r) => r.groupId === g.id) }))
+    .filter((x) => x.all.length)
+    .map((x) => ({ ...x, final: x.all.filter((r) => r.status === 'final').length }));
+  const groupId = sets.some((x) => x.g.id === pickedGroup) ? pickedGroup : '';
+  const reports = useMemo(() => inCycle.filter((r) => !groupId || r.groupId === groupId), [inCycle, groupId]);
   const table = useMemo(() => buildExport(reports, d.pupilMap, d.groupMap, cfg, cycle?.name ?? ''), [reports, d.pupilMap, d.groupMap, cfg, cycle?.name]);
-  const notFinal = reports.filter((r) => r.status !== 'final').length;
-  const noId = reports.filter((r) => r.status === 'final' && !d.pupilMap.get(r.pupilId)?.isamsId).length;
+  const unfinished = reports.filter((r) => r.status !== 'final').map((r) => d.pupilMap.get(r.pupilId)!).sort(byName);
+  const going = reports.filter((r) => (cfg.finalOnly ? r.status === 'final' : r.text.trim()));
+  const noId = [...new Map(going.map((r) => d.pupilMap.get(r.pupilId)!).filter((p) => !p.isamsId.trim()).map((p) => [p.id, p])).values()].sort(byName);
   const slug = (t = '') => t.replace(/[^\w]+/g, '-').replace(/^-|-$/g, '');
   const stem = `reports-${slug(cycle?.name)}${groupId ? `-${slug(d.groupMap.get(groupId)?.name)}` : ''}`;
   const list = reports
@@ -42,14 +50,41 @@ export function ExportPage() {
           {d.cycles.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
         <select value={groupId} onChange={(e) => setGroupId(e.target.value)}>
-          <option value="">All my sets</option>
-          {d.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+          <option value="">All my sets ({inCycle.filter((r) => r.status === 'final').length} of {inCycle.length} final)</option>
+          {sets.map(({ g, all, final }) => <option key={g.id} value={g.id}>{g.name} ({final} of {all.length} final)</option>)}
         </select>
         <label className="check small"><input type="checkbox" checked={cfg.finalOnly} onChange={(e) => set({ finalOnly: e.target.checked })} /> Final reports only</label>
       </div>
 
-      {notFinal > 0 && <div className="callout warn" style={{ marginBottom: 12 }}>{notFinal} report{notFinal === 1 ? ' is' : 's are'} not yet marked final{cfg.finalOnly ? ' and will be left out' : ''}.</div>}
-      {noId > 0 && mode === 'file' && <div className="callout error" style={{ marginBottom: 12 }}>{noId} pupil{noId === 1 ? ' has' : 's have'} no School ID, so iSAMS cannot match those rows. Re-import the class list with the School ID column, or add the IDs under Pupils.</div>}
+      {!inCycle.length && (
+        <div className="callout" style={{ marginBottom: 12 }}>
+          You have no reports in {cycle.name} yet. Open a set under Write to start them, or choose another cycle above.
+        </div>
+      )}
+      {unfinished.length > 0 && (
+        <div className="callout warn spread" style={{ marginBottom: 12 }}>
+          <span>
+            {unfinished.length} report{unfinished.length === 1 ? ' is' : 's are'} not yet marked final{cfg.finalOnly ? ' and will be left out' : ''}: {unfinished.slice(0, 6).map(fullName).join(', ')}{unfinished.length > 6 ? ` and ${unfinished.length - 6} more` : ''}.
+          </span>
+          <button className="btn sm" onClick={() => d.go('write')}>Finish them</button>
+        </div>
+      )}
+      {noId.length > 0 && mode === 'file' && (
+        <div className="callout error stack" style={{ marginBottom: 12, gap: 10 }}>
+          <span>
+            {noId.length} pupil{noId.length === 1 ? ' has' : 's have'} no School ID, so iSAMS cannot match {noId.length === 1 ? 'that row' : 'those rows'}.
+            Type {noId.length === 1 ? 'it' : 'them'} here, or drop a class list with the School ID column anywhere in the app; pupils are matched by name and the IDs filled in.
+          </span>
+          <div className="idfix">
+            {noId.map((p) => (
+              <label key={p.id}>
+                <span>{fullName(p)}</span>
+                <Commit value="" placeholder="School ID" onCommit={(v) => v.trim() && db.pupils.update(p.id, { isamsId: v.trim() })} />
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
 
       {mode === 'file' ? (
         <div className="stack">
@@ -87,10 +122,12 @@ export function ExportPage() {
             {!table.rows.length && <div className="empty">No reports to export with these choices.</div>}
           </div>
           <div className="spread">
-            <span className="muted small">{table.rows.length} reports</span>
+            <span className="muted small">
+              {table.rows.length} report{table.rows.length === 1 ? '' : 's'} for {cycle.name}{groupId ? `, ${d.groupMap.get(groupId)?.name}` : ''}{noId.length ? `; ${noId.length} without a School ID` : table.rows.length ? ', every one with a School ID' : ''}.
+            </span>
             <div className="row">
-              <button className="btn" disabled={!table.rows.length} onClick={() => downloadCsv(table.headers, table.rows, `${stem}.csv`)}><Icon name="up" /> Download CSV</button>
-              <button className="btn primary" disabled={!table.rows.length} onClick={() => downloadXlsx(table.headers, table.rows, `${stem}.xlsx`)}><Icon name="up" /> Download Excel</button>
+              <button className="btn" disabled={!table.rows.length} onClick={() => { downloadCsv(table.headers, table.rows, `${stem}.csv`); d.toast(`Saved ${stem}.csv to your downloads`); }}><Icon name="up" /> Download CSV</button>
+              <button className="btn primary" disabled={!table.rows.length} onClick={async () => { await downloadXlsx(table.headers, table.rows, `${stem}.xlsx`); d.toast(`Saved ${stem}.xlsx to your downloads`); }}><Icon name="up" /> Download Excel</button>
             </div>
           </div>
         </div>
