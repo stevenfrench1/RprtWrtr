@@ -13,6 +13,8 @@ import {
   matchCycle,
   matchGroup,
   planExport,
+  repeatedNote,
+  repeatedRows,
   roundCycle,
   rowName,
   saveTemplate,
@@ -66,6 +68,7 @@ export function TemplateReview(props: {
   // iSAMS writes the download time without a zone; the browser reads it as local time, as the teacher saw it.
   const predatesSent = !!(before?.sent && info.downloaded && Date.parse(info.downloaded) < before.sent.at);
   const held = heldInIsams(parsed);
+  const twice = repeatedNote(repeatedRows(parsed));
   const year = yearGroup(info.cycleName);
   // The cycle it went to before; else the cycle holding another year group's file from the same round.
   const matched = matchCycle(info, d.cycles, d.templates);
@@ -185,6 +188,7 @@ export function TemplateReview(props: {
               : `iSAMS held none of these reports when this file was downloaded, so its first upload creates them. Upload it once: for any change after that, download the template from iSAMS again.`}
           </p>
         )}
+        {twice && <div className="callout warn">{twice}</div>}
         <div className="row">
           <label className="small" htmlFor="tpl-cycle">Save under</label>
           <select id="tpl-cycle" value={cycleId} onChange={(e) => setCycleId(e.target.value)}>
@@ -436,6 +440,7 @@ export function TemplateCard({ t, several = false }: { t: IsamsTemplate; several
   const grades = t.sheets.some((s) => s.fields.some((f) => f.role === 'grade'));
   const name = downloadName(t, several);
   const held = heldInIsams(t);
+  const twice = repeatedNote(repeatedRows(t));
   const download = async () => {
     if (
       t.sent &&
@@ -467,6 +472,7 @@ export function TemplateCard({ t, several = false }: { t: IsamsTemplate; several
         </span>
       </div>
       {shut.level === 'error' && shut.text.startsWith('closed') && <div className="callout warn">The writing window for this cycle has closed in iSAMS, so it may refuse the upload. Ask your iSAMS administrator to reopen it if so.</div>}
+      {twice && <div className="callout warn">{twice}</div>}
       {plan.sheets.map((sp) => (
         <div key={sp.sheet.path} className="stack" style={{ gap: 6, borderTop: '1px solid var(--line)', paddingTop: 10 }}>
           <div className="spread">

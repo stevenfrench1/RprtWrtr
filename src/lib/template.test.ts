@@ -4,12 +4,12 @@ import * as XLSX from 'xlsx';
 import type { IsamsTemplate, Pupil, Report } from '../types';
 import { dumpJson, parseDump } from './backup';
 import { runChecks } from './checks';
-import { filledName, findConflicts, heldInIsams, planExport, templateKey } from './templates';
+import { filledName, findConflicts, heldInIsams, planExport, repeatedNote, repeatedRows, templateKey } from './templates';
 import { fillTemplate, readTemplate } from './xlsxTemplate';
 
 // A workbook laid out the way iSAMS lays out its report template, with fictional pupils.
 const NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
-function fakeTemplate(opts: { grades?: boolean } = {}) {
+function fakeTemplate(opts: { grades?: boolean; twice?: boolean } = {}) {
   const strings: string[] = [];
   const s = (t: string) => {
     const i = strings.indexOf(t);
@@ -36,6 +36,8 @@ function fakeTemplate(opts: { grades?: boolean } = {}) {
     ['P0001', '900001', '1', 'Ashdown', 'Toby', '3', ''],
     ['P0002', '', '', 'Brierley', 'Felix', '', ''],
     ['P0003', '', '', 'Castell', 'Hugo', '', 'Hugo has had a settled term.'],
+    // iSAMS made Toby a second report: the file then has a row for each.
+    ...(opts.twice ? [['P0001', '900002', '1', 'Ashdown', 'Toby', '3', '']] : []),
   ]
     .map((p, i) => {
       const r = 7 + i;
@@ -194,8 +196,36 @@ describe('iSAMS report template', () => {
     reports[2] = { ...reports[2], text: text(420, 'Hugo'), grades: { Effort: 'A', Attainment: '1' } };
     const again = { ...t, sent: { at: 1, cells: Object.fromEntries(plan.fills.flatMap((f) => f.cells.map((c) => [`${f.path}!${c.ref}`, c.value]))) } };
     expect(planExport(again, reports, pupils).changedWho).toEqual(['Hugo Castell']);
+    expect(repeatedRows(t)).toEqual([]);
     expect(filledName('report-4.xlsx')).toBe('report-4 (filled).xlsx');
     expect(filledName('report-4 (filled).xlsx')).toBe('report-4 (filled).xlsx');
+  });
+
+  it('fills every row of a pupil iSAMS holds two reports for, and says so', () => {
+    const bytes = fakeTemplate({ twice: true });
+    const parsed = readTemplate(bytes)!;
+    const rows = parsed.sheets[0].rows;
+    expect(rows.map((r) => r.row)).toEqual([7, 8, 9, 10]);
+    const ids = ['p0', 'p1', 'p2', 'p0'];
+    const pupils = new Map<string, Pupil>(
+      rows.slice(0, 3).map((r, i) => [`p${i}`, { id: `p${i}`, isamsId: r.isamsId, forename: r.forename, preferred: '', surname: r.surname, gender: 'm', year: '', form: '', house: '' }]),
+    );
+    const t: IsamsTemplate = {
+      id: 't', key: templateKey(parsed.info), fileName: 'report-8.xlsx', bytes: new ArrayBuffer(0), info: parsed.info, cycleId: 'c', loadedAt: 0,
+      sheets: parsed.sheets.map((s) => ({ ...s, groupId: 'g', rows: s.rows.map((r, i) => ({ ...r, pupilId: ids[i] })) })),
+    };
+    const toby: Report = {
+      id: 'r0', cycleId: 'c', pupilId: 'p0', groupId: 'g', kind: 'house', subject: '', author: '', mine: true, grades: {},
+      text: text(420), aiDraft: '', query: '', status: 'final', copied: false, updatedAt: 0,
+    };
+    const plan = planExport(t, [toby], pupils);
+    expect(plan.sheets[0].cells.map((c) => `${c.ref} ${c.who}`)).toEqual(['H7 Toby Ashdown', 'H10 Toby Ashdown']);
+    expect(repeatedRows(t)).toEqual([{ who: 'Toby Ashdown', stores: ['900001', '900002'] }]);
+    expect(repeatedNote(repeatedRows(t))).toBe(
+      'iSAMS holds more than one report for Toby Ashdown (900001 and 900002). Every row gets the same comment, so whichever one iSAMS prints is right, but ask your iSAMS administrator to delete the spare one.',
+    );
+    const out = readTemplate(fillTemplate(bytes, plan.fills))!;
+    expect(out.sheets[0].rows.map((r) => r.values.H)).toEqual([text(420), '', 'Hugo has had a settled term.', text(420)]);
   });
 
   it('asks only where the file and the app both have something different', () => {

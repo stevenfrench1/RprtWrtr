@@ -320,8 +320,10 @@ export async function saveTemplate(parsed: ParsedTemplate, fileName: string, byt
       const reps: Report[] = [];
       for (const [j, r] of s.rows.entries()) {
         const p = resolved[i][j];
-        let rep = existing.find((x) => x.pupilId === p.id);
-        const prev = old.find((x) => x.pupilId === p.id);
+        // iSAMS can hold two reports for one pupil, so the file has a row for each: both feed the one report.
+        const twin = reps.find((x) => x.pupilId === p.id);
+        let rep = twin ?? existing.find((x) => x.pupilId === p.id);
+        const prev = twin ? undefined : old.find((x) => x.pupilId === p.id);
         if (prev && (!rep || (!rep.text.trim() && prev.text.trim()))) {
           if (rep) await db.reports.delete(rep.id);
           rep = { ...prev, cycleId: cycle.id, groupId: g.id };
@@ -346,7 +348,7 @@ export async function saveTemplate(parsed: ParsedTemplate, fileName: string, byt
           }
         }
         rep.updatedAt = Date.now();
-        reps.push(rep);
+        if (!twin) reps.push(rep);
       }
       await db.reports.bulkPut(reps);
       sheets.push({
@@ -424,6 +426,34 @@ export function heldInIsams(t: Pick<IsamsTemplate, 'sheets'>): { held: number; r
   const rows = t.sheets.flatMap((s) => s.rows);
   if (!rows.length || rows.every((r) => r.store === undefined)) return null;
   return { held: rows.filter((r) => !!r.store?.trim()).length, rows: rows.length };
+}
+
+/**
+ * Pupils iSAMS holds more than one report for in a sheet, a row each, with the reports' IDs. It happens when a
+ * file downloaded before the reports existed is uploaded twice. The export fills every row with the same comment.
+ */
+export function repeatedRows(t: Pick<IsamsTemplate, 'sheets'>): { who: string; stores: string[] }[] {
+  const out: { who: string; stores: string[] }[] = [];
+  for (const s of t.sheets) {
+    const by = new Map<string, TemplateRow[]>();
+    for (const r of s.rows) {
+      const k = r.isamsId.trim() || key(r.forename, r.surname);
+      by.set(k, [...(by.get(k) ?? []), r]);
+    }
+    for (const rows of by.values())
+      if (rows.length > 1) out.push({ who: rowName(rows[0]), stores: rows.map((r) => r.store?.trim() ?? '').filter(Boolean) });
+  }
+  return out;
+}
+
+/** The note for pupils with two reports in iSAMS. */
+export function repeatedNote(rep: { who: string; stores: string[] }[]): string {
+  if (!rep.length) return '';
+  const each = rep.map((x) => `${x.who}${x.stores.length ? ` (${andList(x.stores)})` : ''}`);
+  return (
+    `iSAMS holds more than one report for ${andList(each)}. ` +
+    `Every row gets the same comment, so whichever one iSAMS prints is right, but ask your iSAMS administrator to delete the spare ${rep.length === 1 ? 'one' : 'ones'}.`
+  );
 }
 
 const statusWord: Record<Status, string> = { todo: 'not started', draft: 'in draft', final: 'final' };
