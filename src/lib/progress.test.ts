@@ -124,7 +124,8 @@ describe('targets', () => {
     expect(prompt).toContain('Grades this time (compared with Summer 2026): Attainment: A (up from B); Effort: 1 (up from 2)');
     expect(prompt).toContain('Target set in my Summer 2026 report: She should check answers against the question.');
     expect(prompt).toContain('My judgement on that target: partly met. Checks in tests, not in prep.');
-    expect(prompt).toContain('How to read the grades. Effort: a lower number is better, so 1 is the best.');
+    expect(prompt).toContain('<how_to_read_the_grades>');
+    expect(prompt).toContain('Effort: a lower number is better, so 1 is the best.');
     expect(prompt).toContain('Earlier report by another teacher (Summer 2026)');
     expect(prompt).not.toMatch(/Ada|Lovelace|Mr X/);
   });
@@ -133,7 +134,7 @@ describe('targets', () => {
       kind: 'subject', subject: 'Maths', cycleName: 'Michaelmas 2026', limit: autumn.limits.subject,
       voice: DEFAULT_SETTINGS.voice, fingerprint: [], exemplars: [], lessons: [], briefs: [makeBrief(d, now, autumn)], everyone: [ada, tom], hideWords: '',
     });
-    expect(prompt).not.toContain('How to read the grades');
+    expect(prompt).not.toContain('<how_to_read_the_grades>');
     expect(prompt).toContain('Effort: 1 (was 2)');
   });
   it('reminds the teacher, gently, to judge last time\'s target', () => {

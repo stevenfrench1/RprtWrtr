@@ -66,7 +66,7 @@ export function autoMap(headers: string[]): Record<string, Target> {
     if (hit) {
       out[h] = hit[0];
       used.add(hit[0]);
-    } else if (/grade|effort|attain|mark|score|atl|target|predict|exam|percent|%|level|rank/i.test(h)) out[h] = 'grade';
+    } else if (/grade|effort|attain|mark|score|atl|target|predict|exam|percent|%|level|rank|prep(aration)?$|participation|behaviou?r|quality|conduct|homework|organisation/i.test(h)) out[h] = 'grade';
     else out[h] = 'ignore';
   }
   return out;

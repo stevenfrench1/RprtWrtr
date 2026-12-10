@@ -5,6 +5,7 @@ import { earlierReports, lastTargetFor } from '../lib/brief';
 import { compareGrade, hasGrades, numberHeadings, sameSubject, scaleFor, subjectKey, targetOf, type Dir } from '../lib/progress';
 import { cycleLabel, KIND_LABEL, VERDICT_LABEL, type Cycle, type GradeScale, type Group, type Pupil, type Report, type Verdict } from '../types';
 import { byName, Change, Seg, useData, VerdictPill, type Data } from '../ui';
+import { DescriptorsButton } from './Descriptors';
 
 const short = (c: Cycle) => c.name.replace(/\s*\(demo\)/, '');
 const lc = (k: string) => k.trim().toLowerCase();
@@ -93,6 +94,7 @@ export function ProgressPage({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => vo
           {group.kind === 'subject'
             ? 'Grades over the last few cycles, whether last time\'s target was met, and the target each report sets this time. Click a pupil to write their report.'
             : 'This cycle\'s subject grades for each pupil, marked against that subject\'s last report, with your own target from last time. Click a pupil to write their report.'}
+          {' '}1 to 5 grades mean what the school's descriptors say: 3 is sound with room for improvement, 4 needs work, 5 a real concern. <DescriptorsButton label="See the descriptors" />
         </p>
       </header>
       {!pupils.length ? (

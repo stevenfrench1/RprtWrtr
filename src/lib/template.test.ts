@@ -334,16 +334,16 @@ describe('iSAMS report template', () => {
     expect(findConflicts(parsed, [{ ...choice[0], groupId: '' }], 'c', pupils, reports)).toHaveLength(0);
   });
 
-  it('blocks a report under the template minimum as well as over the maximum', () => {
+  it('blocks a report under 90% of the template maximum as well as over it', () => {
     const pupil: Pupil = { id: 'p', isamsId: '', forename: 'Toby', preferred: '', surname: 'Ashdown', gender: 'm', genderSrc: 'file', year: '', form: '', house: '' };
     const ctx = { pupil, roster: [pupil], kind: 'house' as const, others: [], limit: { unit: 'chars' as const, min: 300, max: 600, hard: 600, hardMin: true } };
     expect(runChecks(text(250), ctx).find((i) => i.id === 'length')?.level).toBe('error');
-    expect(runChecks(text(420), ctx).find((i) => i.id === 'length')).toBeUndefined();
+    expect(runChecks(text(420), ctx).find((i) => i.id === 'length')?.msg).toMatch(/at least 540 of 600/);
+    expect(runChecks(text(560), ctx).find((i) => i.id === 'length')).toBeUndefined();
     expect(runChecks(text(650), ctx).find((i) => i.id === 'length')?.msg).toMatch(/Over/);
-    // A minimum the teacher set for themselves stays a warning.
+    // Within 10% of the hard limit is the rule whether or not iSAMS enforces a minimum.
     const soft = { ...ctx, limit: { ...ctx.limit, hardMin: false } };
-    expect(runChecks(text(250), soft).find((i) => i.id === 'length')).toBeUndefined();
-    expect(runChecks(text(250), soft).find((i) => i.id === 'short')?.level).toBe('warn');
+    expect(runChecks(text(250), soft).find((i) => i.id === 'length')?.level).toBe('error');
   });
 
   it('carries the stored file through a backup', () => {

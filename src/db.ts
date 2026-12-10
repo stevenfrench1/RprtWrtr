@@ -59,6 +59,8 @@ export function mergeSettings(stored: unknown): AppSettings {
     templates: (s.templates ?? DEFAULT_SETTINGS.templates).map((t) => ({ ...t, limits: rules(t.limits) })),
     voice: { ...DEFAULT_SETTINGS.voice, ...(s.voice ?? {}) },
     exportCfg: { ...DEFAULT_SETTINGS.exportCfg, ...(s.exportCfg ?? {}) },
+    // 25 was the default before batches were sized to fit the reply; it now means "as many as fit".
+    perPrompt: s.perPrompt === 25 || s.perPrompt == null ? 0 : s.perPrompt,
   };
 }
 

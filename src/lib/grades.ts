@@ -1,4 +1,5 @@
 import type { Pupil } from '../types';
+import { isAttainment as attainmentHeading } from './descriptors';
 
 /**
  * One subject's entry on a pupil's iSAMS grade summary, as copied from the browser:
@@ -141,8 +142,37 @@ export function namesIn(text: string, pupils: Pupil[]): Pupil[] {
 export interface Headline {
   id: string;
   tone: 'strength' | 'support';
+  /**
+   * How the headline is framed, following the grade descriptors: Strength (1s and 2s), Relative strength (the
+   * pupil's best, but 3s), Room to improve (3s: sound, with room for improvement), Needs work (4s), Concern (5s).
+   */
+  label: string;
   text: string;
+  /** A low-emphasis subject (Core PE, say), offered only because it stands well apart from the rest. */
+  minor?: boolean;
 }
+
+export interface AnalyseOpts {
+  /** Supplementary subjects that carry little weight: left out of the pupil's usual grades, and headlines only when far apart. */
+  minor?: (subject: string) => boolean;
+  /** Fifth Form: attainment is the current GCSE grade (9 best), not on the 1 to 5 scale. */
+  gcse?: boolean;
+}
+
+/** A test for the low-emphasis subjects listed in Settings ("Core PE, Learning Support, …"). */
+export function minorTest(list: string): (subject: string) => boolean {
+  const words = (s: string) => s.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+  const items = list.split(/[,;\n]/).map(words).filter(Boolean);
+  if (!items.length) return () => false;
+  return (subject) => {
+    const s = ` ${words(subject.replace(/\([^)]*\)/g, ' '))} `;
+    return items.some((i) => s.includes(` ${i} `));
+  };
+}
+
+/** Framing for a support headline from the weakest grade it describes. */
+const supportLabel = (v: number) => (v >= 5 ? 'Concern' : v >= 4 ? 'Needs work' : 'Room to improve');
+const strengthLabel = (v: number) => (v >= 3 ? 'Relative strength' : 'Strength');
 
 export interface Analysis {
   /** Grade columns, in the order they first appear. */
@@ -183,47 +213,59 @@ export const list = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice
  * those where support is needed, and any habit (participation, say) that runs across subjects.
  * Everything is judged against the pupil's own usual grades, not against other pupils.
  */
-export function analyse(rows: SheetRow[]): Analysis {
+export function analyse(all: SheetRow[], opts: AnalyseOpts = {}): Analysis {
   const keys: string[] = [];
-  for (const r of rows) for (const k of Object.keys(r.grades)) if (!keys.includes(k)) keys.push(k);
-  const values = (k: string) => rows.map((r) => num(r.grades[k])).filter((n) => !isNaN(n));
+  for (const r of all) for (const k of Object.keys(r.grades)) if (!keys.includes(k)) keys.push(k);
+  // Low-emphasis subjects do not set the pupil's usual grades; if every subject is one, they all count.
+  const isMinor = (r: SheetRow) => !!opts.minor?.(r.subject);
+  const rows = all.some((r) => !isMinor(r)) ? all.filter((r) => !isMinor(r)) : all;
+  const minorRows = rows === all ? [] : all.filter(isMinor);
+  const values = (k: string, from = rows) => from.map((r) => num(r.grades[k])).filter((n) => !isNaN(n));
   const usable = keys.filter((k) => {
-    const ns = values(k);
+    if (opts.gcse && attainmentHeading(k)) return false;
+    const ns = values(k, all);
     return ns.length > 0 && ns.every((n) => n >= SCALE.best && n <= SCALE.worst);
   });
   // "Usually" is the grade the pupil gets most often; a tie goes to the one nearer the middle, then the weaker.
   const usual: Record<string, number> = {};
   for (const k of usable) {
-    const vs = values(k);
+    const vs = values(k).length ? values(k) : values(k, all);
     const mid = median(vs);
     const c = new Map<number, number>();
     for (const v of vs) c.set(v, (c.get(v) ?? 0) + 1);
     usual[k] = [...c].sort((a, b) => b[1] - a[1] || Math.abs(a[0] - mid) - Math.abs(b[0] - mid) || b[0] - a[0])[0][0];
   }
   const empty = (note: string): Analysis => ({ keys, usable, usual, headlines: [], picked: [], note });
-  if (!rows.length) return empty('');
-  if (!usable.length) return empty('None of these grades is on the 1 to 5 scale, so no headlines are picked.');
+  if (!all.length) return empty('');
+  const gcseHeads = opts.gcse ? gcseHeadlines(rows, keys.filter(attainmentHeading)) : [];
+  if (!usable.length)
+    return gcseHeads.length
+      ? { keys, usable, usual, headlines: gcseHeads, picked: gcseHeads.slice(0, 2).map((h) => h.id), note: '' }
+      : empty('None of these grades is on the 1 to 5 scale, so no headlines are picked.');
 
   const att = usable.find(isAttainment);
   const weight = (k: string) => (k === att ? 2 : 1);
-  const subjects = rows
-    .map((r) => {
-      const g: G[] = usable.flatMap((k) => (isNaN(num(r.grades[k])) ? [] : [{ k, v: num(r.grades[k]) }]));
-      const w = g.reduce((s, x) => s + weight(x.k), 0);
-      return { subject: r.subject, g, score: w ? g.reduce((s, x) => s + x.v * weight(x.k), 0) / w : NaN };
-    })
-    .filter((x) => x.g.length);
+  const scored = (from: SheetRow[]) =>
+    from
+      .map((r) => {
+        const g: G[] = usable.flatMap((k) => (isNaN(num(r.grades[k])) ? [] : [{ k, v: num(r.grades[k]) }]));
+        const w = g.reduce((s, x) => s + weight(x.k), 0);
+        return { subject: r.subject, g, score: w ? g.reduce((s, x) => s + x.v * weight(x.k), 0) / w : NaN };
+      })
+      .filter((x) => x.g.length);
+  const subjects = scored(rows);
   const baseline = median(subjects.map((x) => x.score));
 
   const extremes: Record<string, { best: number; nBest: number; worst: number; nWorst: number }> = {};
   for (const k of usable) {
-    const vs = values(k);
+    const vs = values(k).length ? values(k) : values(k, all);
     const best = Math.min(...vs);
     const worst = Math.max(...vs);
     extremes[k] = { best, worst, nBest: vs.filter((v) => v === best).length, nWorst: vs.filter((v) => v === worst).length };
   }
   const better = (x: G) => x.v <= usual[x.k] - 1;
-  const worse = (x: G) => x.v >= usual[x.k] + 1 || x.v >= 4;
+  // A 1 or a 2 is never something to improve on: the descriptors call them exemplary and positive.
+  const worse = (x: G) => x.v >= 3 && (x.v >= usual[x.k] + 1 || x.v >= 4);
   const extreme = (x: G, tone: Headline['tone']) => {
     const e = extremes[x.k];
     return tone === 'strength' ? x.v === e.best && e.nBest === 1 && better(x) : x.v === e.worst && e.nWorst === 1 && x.v > usual[x.k];
@@ -246,6 +288,11 @@ export function analyse(rows: SheetRow[]): Analysis {
     });
     return `${subject}: ${parts.join('; ')}`;
   };
+  const labelFor = (g: G[], tone: Headline['tone']) => {
+    const items = g.filter(tone === 'strength' ? better : worse);
+    const shown = items.length ? items : g;
+    return tone === 'strength' ? strengthLabel(Math.min(...shown.map((x) => x.v))) : supportLabel(Math.max(...shown.map((x) => x.v)));
+  };
 
   type Cand = Headline & { signal: number; tie: number[] };
   const cands: Cand[] = [];
@@ -254,18 +301,31 @@ export function analyse(rows: SheetRow[]): Analysis {
     const nBetter = s.g.filter(better).length;
     const nWorse = s.g.filter(worse).length;
     const strong = hasAtt && !s.g.some((x) => x.v >= 4) && (s.score <= baseline - 0.5 || s.g.some((x) => better(x) && x.v <= 2));
-    const weak = s.score >= baseline + 0.5 || s.g.some((x) => x.v >= 4);
+    const weak = nWorse > 0 && (s.score >= baseline + 0.5 || s.g.some((x) => x.v >= 4));
     const attV = s.g.find((x) => x.k === att)?.v ?? 9;
     if (strong)
       cands.push({
-        id: `+:${s.subject.toLowerCase()}`, tone: 'strength', text: describe(s.subject, s.g, 'strength'),
+        id: `+:${s.subject.toLowerCase()}`, tone: 'strength', label: labelFor(s.g, 'strength'), text: describe(s.subject, s.g, 'strength'),
         signal: baseline - s.score + 0.25 * nBetter, tie: [Math.min(...s.g.map((x) => x.v)), attV],
       });
     else if (weak)
       cands.push({
-        id: `-:${s.subject.toLowerCase()}`, tone: 'support', text: describe(s.subject, s.g, 'support'),
+        id: `-:${s.subject.toLowerCase()}`, tone: 'support', label: labelFor(s.g, 'support'), text: describe(s.subject, s.g, 'support'),
         signal: s.score - baseline + 0.25 * nWorse, tie: [-Math.max(...s.g.map((x) => x.v)), -attV],
       });
+  }
+  // A low-emphasis subject is offered only when it stands well apart from the pupil's other subjects.
+  const minorCands: Cand[] = [];
+  for (const s of scored(minorRows)) {
+    const gap = s.score - baseline;
+    if (Math.abs(gap) < 1.5) continue;
+    const tone: Headline['tone'] = gap < 0 ? 'strength' : 'support';
+    if (tone === 'support' && !s.g.some((x) => x.v >= 3)) continue;
+    minorCands.push({
+      id: `${tone === 'strength' ? '+' : '-'}:${s.subject.toLowerCase()}`, tone, minor: true,
+      label: labelFor(s.g, tone), text: `${describe(s.subject, s.g, tone)} (a low-emphasis subject, well apart from the rest)`,
+      signal: Math.abs(gap), tie: [0, 0],
+    });
   }
 
   // Habits across subjects: one column well apart from the others (attainment is a different kind of measure).
@@ -280,10 +340,12 @@ export function analyse(rows: SheetRow[]): Analysis {
       if (!tone) continue;
       const [m, n] = mode(values(k), tone === 'strength' ? 'low' : 'high');
       if (n * 2 <= values(k).length) continue;
+      if (tone === 'support' && m < 3) continue;
       const om = others.map((o) => mode(values(o), tone === 'strength' ? 'high' : 'low')[0]);
       const versus = new Set(om).size === 1 && om[0] !== m ? `, where ${list(others.map(lower))} ${others.length > 1 ? 'are' : 'is'} mostly ${om[0]}s` : '';
       cands.push({
         id: `${tone === 'strength' ? '+' : '-'}habit:${k.toLowerCase()}`, tone,
+        label: tone === 'strength' ? strengthLabel(m) : supportLabel(m),
         text: `${k} is the ${tone === 'strength' ? 'strongest' : 'weakest'} area across subjects: mostly ${m}s (${n} of ${values(k).length})${versus}`,
         signal: Math.abs(diff) * 1.5, tie: [0, 0],
       });
@@ -294,20 +356,40 @@ export function analyse(rows: SheetRow[]): Analysis {
   const strengths = cands.filter((c) => c.tone === 'strength').sort(rank).slice(0, 4);
   const supports = cands.filter((c) => c.tone === 'support').sort(rank).slice(0, 4);
   let note = '';
-  if (!strengths.length && !supports.length) {
-    const all = usable.flatMap(values);
-    const [m] = mode(all, 'low');
+  if (!strengths.length && !supports.length && !minorCands.length && !gcseHeads.length) {
+    const vals = usable.flatMap((k) => values(k));
+    const [m] = mode(vals, 'low');
     const n = subjects.length;
-    if (m <= 2) strengths.push({ id: '+steady', tone: 'strength', text: `Consistently strong: mostly ${m}s across ${n} subjects`, signal: 0, tie: [0, 0] });
-    else if (m >= 4) supports.push({ id: '-steady', tone: 'support', text: `Weak across the board: mostly ${m}s across ${n} subjects`, signal: 0, tie: [0, 0] });
-    else note = `Nothing stands out: mostly ${m}s across ${n} subjects.`;
+    if (m <= 2) strengths.push({ id: '+steady', tone: 'strength', label: 'Strength', text: `Consistently strong: mostly ${m}s across ${n} subjects`, signal: 0, tie: [0, 0] });
+    else if (m >= 4) supports.push({ id: '-steady', tone: 'support', label: supportLabel(m), text: `${m >= 5 ? 'A concern' : 'Needs work'} across the board: mostly ${m}s across ${n} subjects`, signal: 0, tie: [0, 0] });
+    else note = `Nothing stands out: mostly ${m}s across ${n} subjects, which is sound with room for improvement.`;
   }
-  const picked =
-    strengths.length && supports.length
-      ? [strengths[0].id, supports[0].id]
-      : [...strengths, ...supports].slice(0, 2).map((h) => h.id);
-  const headlines = [...strengths, ...supports].map(({ id, tone, text }) => ({ id, tone, text }));
+  // A low-emphasis subject is picked only where no main subject gives a headline of the same kind.
+  const minorS = minorCands.filter((c) => c.tone === 'strength').sort(rank);
+  const minorW = minorCands.filter((c) => c.tone === 'support').sort(rank);
+  // In the Fifth Form the current GCSE grade leads the academic picture.
+  const gcseS = gcseHeads.filter((h) => h.tone === 'strength');
+  const gcseW = gcseHeads.filter((h) => h.tone === 'support');
+  const topS = gcseS[0] ?? strengths[0] ?? minorS[0];
+  const topW = gcseW[0] ?? supports[0] ?? minorW[0];
+  const picked = topS && topW ? [topS.id, topW.id] : [...gcseHeads, ...strengths, ...supports, ...minorS, ...minorW].slice(0, 2).map((h) => h.id);
+  const headlines = [...gcseS, ...strengths, ...gcseW, ...supports, ...minorS, ...minorW].map(({ id, tone, label, text, minor }) => ({ id, tone, label, text, ...(minor ? { minor } : {}) }));
   return { keys, usable, usual, headlines, picked, note };
+}
+
+/** Fifth Form: the subjects whose current GCSE grade stands two or more above or below the pupil's usual grade. */
+function gcseHeadlines(rows: SheetRow[], atts: string[]): Headline[] {
+  const k = atts[0];
+  if (!k) return [];
+  const gs = rows.map((r) => ({ subject: r.subject, v: num(r.grades[k]) })).filter((x) => !isNaN(x.v) && x.v >= 1 && x.v <= 9);
+  if (gs.length < 3) return [];
+  const mid = median(gs.map((x) => x.v));
+  const out: Headline[] = [];
+  for (const x of [...gs].sort((a, b) => b.v - a.v))
+    if (x.v >= mid + 2) out.push({ id: `+gcse:${x.subject.toLowerCase()}`, tone: 'strength', label: 'Strength', text: `${x.subject}: current GCSE grade ${x.v} (usually ${fmt(mid)})` });
+  for (const x of [...gs].sort((a, b) => a.v - b.v))
+    if (x.v <= mid - 2) out.push({ id: `-gcse:${x.subject.toLowerCase()}`, tone: 'support', label: x.v <= 3 ? 'Needs work' : 'Room to improve', text: `${x.subject}: current GCSE grade ${x.v} (usually ${fmt(mid)})` });
+  return out.slice(0, 4);
 }
 
 /** The headlines to use: the teacher's own choice where they made one, otherwise the app's. */

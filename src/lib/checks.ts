@@ -1,4 +1,4 @@
-import { gradeList, knownAs, rule, type Kind, type Limit, type Pupil, type Report } from '../types';
+import { band, gradeList, knownAs, KIND_LABEL, rule, type Kind, type Limit, type Pupil, type Report } from '../types';
 import { pronounState } from './names';
 
 export interface Issue {
@@ -57,14 +57,16 @@ export const countLength = (text: string, limit: Limit) => {
   return r.unit === 'words' ? wordCount(text) : r.spaces ? text.length : text.replace(/\s/g, '').length;
 };
 
-export type LengthState = 'empty' | 'short' | 'ok' | 'long' | 'over';
+export type LengthState = 'empty' | 'short' | 'ok' | 'over';
 
+/** Length against the first law: within 10% of the hard limit (and never over it). */
 export function measure(text: string, limit: Limit) {
   const r = rule(limit);
   const n = countLength(text, r);
-  const state: LengthState = !n ? 'empty' : n > r.hard ? 'over' : n > r.max ? 'long' : n < r.min ? 'short' : 'ok';
+  const b = band(r);
+  const state: LengthState = !n ? 'empty' : n > r.hard ? 'over' : n < b.lo ? 'short' : 'ok';
   return {
-    n, min: r.min, max: r.max, hard: r.hard, state, over: n > r.hard,
+    n, lo: b.lo, hard: r.hard, aim: b.aim, state, over: n > r.hard,
     unit: r.unit === 'chars' ? (r.spaces ? 'characters' : 'characters, not counting spaces') : 'words',
   };
 }
@@ -85,8 +87,8 @@ export function shingles(text: string, names: string[] = [], size = 5): Set<stri
 }
 
 /** Longest run of words two texts share, as a readable phrase. */
-function sharedPhrases(a: string, b: string, names: string[]): string[] {
-  const sb = shingles(b, names);
+function sharedPhrases(a: string, b: string, names: string[], size = 5): string[] {
+  const sb = shingles(b, names, size);
   const hits: string[] = [];
   let run: string[] = [];
   const flush = () => {
@@ -95,11 +97,11 @@ function sharedPhrases(a: string, b: string, names: string[]): string[] {
   };
   const skip = new Set(names.map((n) => n.toLowerCase()));
   const words = norm(a).map((w) => (skip.has(w.replace(/'s$/, '')) ? '~' : w));
-  for (let i = 0; i + 5 <= words.length; i++) {
-    const sh = words.slice(i, i + 5).join(' ');
+  for (let i = 0; i + size <= words.length; i++) {
+    const sh = words.slice(i, i + size).join(' ');
     if (sb.has(sh)) {
-      if (!run.length) run = words.slice(i, i + 5);
-      else run.push(words[i + 4]);
+      if (!run.length) run = words.slice(i, i + size);
+      else run.push(words[i + size - 1]);
     } else flush();
   }
   flush();
@@ -127,6 +129,8 @@ export interface CheckCtx {
   /** The target that report set, when no verdict on it has been recorded yet. */
   unreviewedTarget?: string;
   banned?: string;
+  /** My reports this cycle on the pupil's confirmed brothers and sisters, which this one must not resemble. */
+  siblings?: { name: string; kind: Kind; text: string }[];
 }
 
 const word = (w: string) => new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u');
@@ -172,16 +176,12 @@ export function runChecks(text: string, ctx: CheckCtx): Issue[] {
   const left = t.match(/\{\{?[^}]*\}?\}|\[\[[^\]]*\]\]|\b[PQ]\d{2}\b|\[(redacted|a teacher|email)\]|\bQUERY:|\bXX+\b|\bTBC\b/);
   if (left) add('placeholder', 'error', 'Unfinished placeholder left in the text', left[0]);
 
-  // Length, against the cycle's minimum, maximum and hard maximum
+  // Length: within 10% of the hard limit, and never over it
   const r = rule(ctx.limit);
   const m = measure(t, r);
   if (m.state === 'over') add('length', 'error', `Over the hard limit: ${m.n} of ${m.hard} ${m.unit}; iSAMS would not take it`);
-  else if (m.state === 'long') add('long', 'warn', `Over the maximum: ${m.n} of ${m.max} ${m.unit} (hard limit ${m.hard})`);
   else if (m.state === 'short')
-    r.hardMin
-      ? add('length', 'error', `Under the minimum iSAMS accepts: ${m.n} of at least ${m.min} ${m.unit}`)
-      : add('short', 'warn', `Under the minimum: ${m.n} of at least ${m.min} ${m.unit}`);
-  else if (!m.min && m.n < m.max * 0.4) add('short', 'info', `Short for this cycle: ${m.n} of ${m.max} ${m.unit}`);
+    add('length', 'error', `Too short: ${m.n} ${m.unit}. Every report runs to within 10% of the hard limit, so at least ${m.lo} of ${m.hard}`, `${m.lo - m.n} more to reach it. Add from your notes or the grades rather than padding; Fix length on the set does several at once.`);
   if (!r.paragraphs && /\n/.test(t)) add('paras', 'warn', 'Has a line break; this cycle asks for a single paragraph');
 
   // Grades the cycle expects on every report of this type
@@ -227,6 +227,9 @@ export function runChecks(text: string, ctx: CheckCtx): Issue[] {
     if (shared.length) add('stale', 'warn', "Repeats wording from this pupil's last report", `“${shared[0]}”`);
   }
 
+  // Brothers and sisters: their reports are read side by side at home
+  for (const sib of ctx.siblings ?? []) issues.push(...siblingIssues(t, sib, names));
+
   // Tidiness
   if (/ {2,}/.test(t)) add('spaces', 'info', 'Double space');
   if (/\s[,.;:!?]/.test(t)) add('punct', 'info', 'Space before punctuation');
@@ -249,4 +252,51 @@ export function finalisable<T extends { r: Pick<Report, 'id' | 'status' | 'text'
   const drafts = rows.filter((x) => x.r.status === 'draft' && x.r.text.trim());
   const red = (x: T) => (issues.get(x.r.id) ?? []).some((i) => i.level === 'error');
   return { ready: drafts.filter((x) => !red(x)), held: drafts.filter(red) };
+}
+
+const PRONOUNS = new Set(['he', 'she', 'they', 'his', 'her', 'their', 'him', 'them']);
+
+/** The shape of a report: how each sentence opens (name, pronoun or other) and how long it runs. */
+function shape(text: string, names: string[]) {
+  const skip = new Set(names.map((n) => n.toLowerCase()));
+  const sents = splitSentences(text);
+  const kinds = sents.map((s) => {
+    const w = norm(s)[0] ?? '';
+    return skip.has(w.replace(/'s$/, '')) ? 'N' : PRONOUNS.has(w) ? 'P' : 'O';
+  });
+  const lens = sents.map((s) => wordCount(s));
+  return { kinds, lens, avg: lens.reduce((a, b) => a + b, 0) / Math.max(lens.length, 1) };
+}
+
+/** The opening words of a text, with names and pronouns made alike, for comparing how two reports begin. */
+const opening = (text: string, names: string[], n = 3) => {
+  const skip = new Set(names.map((x) => x.toLowerCase()));
+  return norm(splitSentences(text)[0] ?? '')
+    .slice(0, n)
+    .map((w) => (skip.has(w.replace(/'s$/, '')) ? '~' : PRONOUNS.has(w) ? 'P' : w))
+    .join(' ');
+};
+
+/**
+ * Compare a report with a sibling's report. Shared wording or the same way in is red: a parent reading the two
+ * together would see it at once. The same overall shape (sentence count, how sentences open, rhythm) is amber.
+ */
+export function siblingIssues(t: string, sib: { name: string; kind: Kind; text: string }, names: string[]): Issue[] {
+  const out: Issue[] = [];
+  if (!sib.text.trim() || !t.trim()) return out;
+  const whose = `${sib.name}'s ${KIND_LABEL[sib.kind]} report (a sibling)`;
+  const shared = sharedPhrases(t, sib.text, names, 4).filter((p) => p.split(' ').length >= 4);
+  if (shared.length) out.push({ id: `sib-words-${sib.name}`, level: 'error', msg: `Shares wording with ${whose}`, detail: shared.slice(0, 3).map((x) => `“${x}”`).join('\n') });
+  const a = opening(t, names);
+  if (a && a === opening(sib.text, names)) out.push({ id: `sib-open-${sib.name}`, level: 'error', msg: `Opens the same way as ${whose}`, detail: 'Siblings\' reports need a different way in.' });
+  const x = shape(t, names);
+  const y = shape(sib.text, names);
+  const same = x.kinds.filter((k, i) => y.kinds[i] === k).length / Math.max(x.kinds.length, y.kinds.length, 1);
+  const closeLen = Math.abs(x.avg - y.avg) <= Math.max(2, 0.15 * y.avg);
+  if (x.kinds.length >= 3 && Math.abs(x.kinds.length - y.kinds.length) <= 1 && same >= 0.75 && closeLen)
+    out.push({ id: `sib-shape-${sib.name}`, level: 'warn', msg: `Same shape as ${whose}`, detail: 'Same number of sentences, opened the same way, at the same rhythm. Change the order, the focus or the sentence lengths.' });
+  const endA = opening(splitSentences(t).at(-1) ?? '', names, 2);
+  const endB = opening(splitSentences(sib.text).at(-1) ?? '', names, 2);
+  if (endA && endA === endB && x.kinds.length > 1) out.push({ id: `sib-end-${sib.name}`, level: 'warn', msg: `Ends the same way as ${whose}` });
+  return out;
 }

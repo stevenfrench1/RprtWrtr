@@ -21,6 +21,10 @@ export interface Pupil {
   year: string;
   form: string;
   house: string;
+  /** Pupils confirmed by hand as this pupil's brothers or sisters (kept on both). Their reports must read very differently. */
+  siblings?: string[];
+  /** Pupils sharing the surname whom the teacher said are not siblings, so they are not suggested again. */
+  notSiblings?: string[];
 }
 
 export interface Group {
@@ -38,9 +42,9 @@ export interface Group {
  */
 export interface Limit {
   unit: 'chars' | 'words';
-  /** The most a report should run to. Past it the length check turns amber. */
+  /** Kept equal to the hard limit now that length is one number; older cycles may have it lower. */
   max: number;
-  /** The fewest; below it the length check turns amber. 0 means no minimum. */
+  /** A floor above 90% of the hard limit, if a template asks for one; below the floor is red. 0 means none. */
   min?: number;
   /** Whether going under the minimum blocks marking final, as when an iSAMS template requires a minimum length. Defaults to false. */
   hardMin?: boolean;
@@ -66,7 +70,8 @@ const whole = (v: unknown, fallback: number) => (Number.isFinite(Number(v)) && v
 
 /** A Limit with every option filled in and the numbers made consistent (minimum ≤ maximum ≤ hard maximum). */
 export function rule(l?: Partial<Limit>): Rule {
-  const max = Math.max(1, whole(l?.max, 900));
+  // With no maximum given, the hard limit is the maximum: length is set as one number now.
+  const max = Math.max(1, whole(l?.max, whole(l?.hard, 900)));
   return {
     unit: l?.unit === 'words' ? 'words' : 'chars',
     max,
@@ -91,12 +96,23 @@ export const rules = (limits?: Partial<Record<Kind, Limit>>): Record<Kind, Rule>
 export const gradeList = (r: Pick<Rule, 'grades'>) => [...new Set(r.grades.split(/[,;\n]/).map((g) => g.trim()).filter(Boolean))];
 
 const num = (n: number) => n.toLocaleString('en-GB');
-/** "600–850 characters, hard limit 900" (or "600–850 chars · hard 900" when short), or "not in this cycle". */
+
+/**
+ * The first law: every report lands within 10% of the hard limit, so it uses the space iSAMS gives.
+ * The band runs from 90% of the hard limit (or the iSAMS minimum, if that is higher) to the hard limit itself.
+ */
+export const BAND = 0.9;
+export function band(r: Pick<Rule, 'min' | 'hard'>): { lo: number; hi: number; aim: number } {
+  const lo = Math.min(r.hard, Math.max(r.min, Math.ceil(r.hard * BAND)));
+  return { lo, hi: r.hard, aim: Math.round((lo + r.hard) / 2) };
+}
+
+/** "1,800–2,000 characters (within 10% of the hard limit)" (or "1,800–2,000 chars" when short), or "not in this cycle". */
 export function ruleSummary(r: Rule, short = false): string {
   if (!r.on) return 'not in this cycle';
   const unit = r.unit === 'chars' ? (short ? 'chars' : 'characters') : 'words';
-  const range = r.min ? `${num(r.min)}–${num(r.max)}` : `up to ${num(r.max)}`;
-  return `${range} ${unit}${r.hard > r.max ? (short ? ` · hard ${num(r.hard)}` : `, hard limit ${num(r.hard)}`) : ''}`;
+  const b = band(r);
+  return `${num(b.lo)}–${num(b.hi)} ${unit}${short ? '' : ` (within 10% of the hard limit of ${num(b.hi)})`}`;
 }
 
 /** Whether two sets of limits are the same once filled in, so a cycle can tell which template it matches. */
@@ -351,9 +367,15 @@ export interface AppSettings {
   exportCfg: ExportCfg;
   mappings: Record<string, Record<string, string>>;
   lastBackup: string;
+  /** Pupils in one drafting prompt; 0 means as many as the reply can hold at this cycle's length. */
   perPrompt: number;
   /** Which way numeric grades run, by lower-cased heading; unset headings are compared without a direction. */
   gradeScales: Record<string, GradeScale>;
+  /**
+   * Supplementary subjects given little weight in Tutor and Houseparent reports, comma-separated. They are hardly
+   * mentioned unless their grades stand well apart from the pupil's other subjects.
+   */
+  minorSubjects: string;
 }
 
 /** Whether a higher or a lower number is the better grade under a heading. */
@@ -396,9 +418,20 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   mappings: {},
   lastBackup: '',
-  perPrompt: 25,
+  perPrompt: 0,
   gradeScales: {},
+  minorSubjects: 'Core PE, Learning Support, Games, Sport, PSHE, PSHCE, Wellbeing, Study Skills, Supported Study, EAL',
 };
+
+/**
+ * How many pupils go into one drafting prompt: the teacher's own number, or as many as a reply can hold,
+ * judged from the length of report asked for (about 80,000 characters of reply).
+ */
+export function batchSize(perPrompt: number, r: Pick<Rule, 'hard' | 'unit'>): number {
+  if (perPrompt > 0) return perPrompt;
+  const chars = r.unit === 'words' ? r.hard * 6 : r.hard;
+  return Math.max(8, Math.min(60, Math.floor(80000 / Math.max(chars, 1))));
+}
 
 export const knownAs = (p: Pick<Pupil, 'preferred' | 'forename'>) => p.preferred || p.forename;
 export const fullName = (p: Pupil) => `${knownAs(p)} ${p.surname}`.trim();

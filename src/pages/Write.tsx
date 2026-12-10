@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Sel } from '../App';
 import { db, ensureReports, today, uid } from '../db';
-import { gradesBefore, lastTargetFor, myWriting, notesFor, previousReports, subjectReports } from '../lib/brief';
+import { gradesBefore, lastTargetFor, myWriting, notesFor, previousReports, siblingReports, subjectReports } from '../lib/brief';
 import { finalisable, measure, runChecks, worst, type Issue } from '../lib/checks';
 import { gradeChanges, targetOf } from '../lib/progress';
 import { looksPast } from '../lib/setup';
 import { fileParts, fieldsFor } from '../lib/templates';
+import { setSiblings, siblingsOf, suggestionsFor } from '../lib/siblings';
 import { learnLesson, personalise, phraseBank } from '../lib/voice';
 import { cycleEnd, cycleLabel, fullName, gradeList, KIND_LABEL, KINDS, knownAs, rules, ruleSummary, VERDICT_LABEL, type Cycle, type Group, type Kind, type Pupil, type Report, type Rule, type Verdict } from '../types';
 import { byName, Change, Commit, copyText, Icon, Seg, useData } from '../ui';
+import { DescriptorsButton } from './Descriptors';
+import { areaOf, describe } from '../lib/descriptors';
 import { closedOn, confirmReopen, CycleDialog } from './Cycle';
 import { FollowedUp, WithTarget } from './History';
 import { DraftDialog } from './Draft';
@@ -16,7 +19,7 @@ import { AcademicPicture, GradePaste } from './Grades';
 import { PronounControl } from './Pronouns';
 import { SetUp } from './SetUp';
 
-type Tab = 'checks' | 'then' | 'subjects' | 'phrases';
+type Tab = 'evidence' | 'then' | 'subjects' | 'sibling' | 'phrases';
 
 export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   const d = useData();
@@ -37,8 +40,8 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   const closed = !!cycle?.closed;
   const [filter, setFilter] = useState<'all' | 'open'>('all');
   const [yearPick, setYearPick] = useState('');
-  const [tab, setTab] = useState<Tab>('checks');
-  const [drafting, setDrafting] = useState<'set' | 'one' | null>(null);
+  const [tab, setTab] = useState<Tab>('evidence');
+  const [drafting, setDrafting] = useState<'set' | 'one' | 'fix' | null>(null);
   const [pasting, setPasting] = useState(false);
   const [editing, setEditing] = useState<'edit' | 'new' | null>(null);
   const [rev, setRev] = useState(0);
@@ -76,11 +79,12 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
           others: rows.filter((x) => x.r.id !== r.id).map((x) => ({ name: knownAs(x.p), text: x.r.text })),
           previous: last?.prev.text,
           unreviewedTarget: last && !last.review ? last.target : undefined,
+          siblings: siblingReports(d, r).filter((x) => x.id !== r.id),
         }),
       );
     }
     return m;
-  }, [rows, cycle, group, setup, d.settings.voice.banned, d.reports]); // eslint-disable-line
+  }, [rows, cycle, group, setup, d.settings.voice.banned, d.reports, d.pupils]); // eslint-disable-line
 
   if (!cycle || !d.groups.length || pastOnly)
     return <SetUp cycle={cycle} picked={!!sel.cycleId} onUseCycle={(id) => setSel({ ...sel, cycleId: id })} />;
@@ -93,6 +97,8 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   const drafted = rows.filter((x) => x.r.status === 'draft').length;
   // Drafts in view that pass their checks can be marked final in one go, as when a filled iSAMS file was dropped in.
   const bulk = closed ? { ready: [], held: [] } : finalisable(inYear, issues);
+  // Drafts outside the length band (under 90% of the hard limit, or over it), to bring in with one short prompt.
+  const offLength = closed ? [] : inYear.filter((x) => x.r.status === 'draft' && x.r.text.trim() && ['short', 'over'].includes(measure(x.r.text.trim(), setup).state));
   const markAllFinal = async () => {
     const n = bulk.ready.length;
     const kept = bulk.held.length ? ` ${bulk.held.length} with red checks will stay in draft.` : '';
@@ -113,6 +119,7 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
     if (next && group) setSel({ ...sel, cycleId: cycle.id, groupId: group.id, pupilId: next.p.id });
   };
   const hasSubjects = kind !== 'subject';
+  const hasSibling = !!active && siblingsOf(active.p, d.pupils).length > 0;
   const hasNext = !!active && inYear.findIndex((x) => x.r.id === active.r.id) < inYear.length - 1;
   const pickKind = (k: Kind) => setSel({ cycleId: cycle.id, groupId: d.groups.find((g) => g.kind === k)?.id ?? '', pupilId: '', kind: k });
 
@@ -199,6 +206,12 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
                   <Icon name="check" size={14} /> Mark {bulk.ready.length === 1 ? 'the draft' : `${bulk.ready.length} drafts`} final
                 </button>
               )}
+              {offLength.length > 0 && (
+                <button className="btn sm" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setDrafting('fix')}
+                  title="Build one short prompt that brings these drafts within 10% of the hard limit, keeping your wording">
+                  <Icon name="spark" size={14} /> Fix length ({offLength.length})
+                </button>
+              )}
               {bulk.held.length > 0 && <span className="muted small">{bulk.held.length} draft{bulk.held.length === 1 ? ' has' : 's have'} red checks to fix first</span>}
             </div>
             {shown.map(({ r, p }, i) => {
@@ -227,25 +240,30 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
 
           {active ? (
             <Desk key={`${active.r.id}:${rev}`} cycle={cycle} group={group} setup={setup} report={active.r} pupil={active.p}
-              issues={issues.get(active.r.id) ?? []} move={move} onRedraft={() => setDrafting('one')} onPasteGrades={() => setPasting(true)} onSettings={() => setEditing('edit')} />
+              issues={issues.get(active.r.id) ?? []} move={move} onRedraft={() => setDrafting('one')} onSibling={() => setTab('sibling')} />
           ) : <div className="desk" />}
 
           <div className="panel">
             {active && (
               <>
                 <div className="tabs">
-                  <Seg value={tab === 'subjects' && !hasSubjects ? 'checks' : tab} onChange={setTab}
+                  <Seg value={(tab === 'subjects' && !hasSubjects) || (tab === 'sibling' && !hasSibling) ? 'evidence' : tab} onChange={setTab}
                     options={[
-                      ['checks', `Checks${(issues.get(active.r.id) ?? []).length ? ` ${(issues.get(active.r.id) ?? []).length}` : ''}`],
+                      ['evidence', 'Evidence'],
                       ['then', 'History'],
                       ...(hasSubjects ? ([['subjects', 'Subjects']] as [Tab, string][]) : []),
+                      ...(hasSibling ? ([['sibling', 'Sibling']] as [Tab, string][]) : []),
                       ['phrases', 'Phrases'],
                     ]} />
                 </div>
                 <div className="body">
-                  {(tab === 'checks' || (tab === 'subjects' && !hasSubjects)) && <Checks issues={issues.get(active.r.id) ?? []} report={active.r} />}
+                  {(tab === 'evidence' || (tab === 'subjects' && !hasSubjects) || (tab === 'sibling' && !hasSibling)) && (
+                    <Evidence key={active.r.id} report={active.r} pupil={active.p} cycle={cycle} group={group} setup={setup}
+                      onPasteGrades={() => setPasting(true)} onSettings={() => setEditing('edit')} />
+                  )}
                   {tab === 'then' && <ThenNow report={active.r} pupil={active.p} cycle={cycle} />}
                   {tab === 'subjects' && hasSubjects && <Subjects report={active.r} cycle={cycle} />}
+                  {tab === 'sibling' && hasSibling && <Sibling report={active.r} pupil={active.p} />}
                   {tab === 'phrases' && <Phrases report={active.r} pupil={active.p} onInsert={() => setRev(rev + 1)} locked={closed} />}
                 </div>
               </>
@@ -256,7 +274,8 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
             <GradePaste key={active.p.id} pupil={active.p} cycle={cycle} onClose={() => setPasting(false)} next={hasNext ? () => move(1) : undefined} />
           )}
           {drafting && active && (
-            <DraftDialog cycle={cycle} group={group} reports={inYear.map((x) => x.r)} single={drafting === 'one' ? active.r : undefined}
+            <DraftDialog cycle={cycle} group={group} reports={drafting === 'fix' ? offLength.map((x) => x.r) : inYear.map((x) => x.r)}
+              single={drafting === 'one' ? active.r : undefined} fix={drafting === 'fix'}
               onClose={() => setDrafting(null)} onApplied={() => setRev((r) => r + 1)} />
           )}
         </>
@@ -266,18 +285,18 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   );
 }
 
-function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; pupil: Pupil; issues: Issue[]; move: (n: number) => void; onRedraft: () => void; onPasteGrades: () => void; onSettings: () => void }) {
+function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; pupil: Pupil; issues: Issue[]; move: (n: number) => void; onRedraft: () => void; onSibling: () => void }) {
   const d = useData();
   const { report: r, pupil: p, cycle, group, setup } = props;
   const [text, setText] = useState(r.text);
-  const [note, setNote] = useState('');
   const ta = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<number>(undefined);
   const latest = useRef(text);
   const m = measure(text.trim(), setup);
   // In a closed cycle the report is archived: shown as it stands, with nothing to change, beside the notes it was written from.
   const locked = !!cycle.closed;
-  const notes = notesFor(d, r, cycle).filter((n) => !locked || n.date <= cycleEnd(cycle));
+  const sibs = siblingsOf(p, d.pupils);
+  const maybe = locked ? [] : suggestionsFor(p, d.pupils);
 
   const saved = useRef(r.text);
   const written = useRef(new Set<string>());
@@ -351,7 +370,11 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
             <h1>{fullName(p)}</h1>
             <p className="muted" style={{ marginTop: 4 }}>
               {[p.year && (/^\d+$/.test(p.year.trim()) ? `Year ${p.year.trim()}` : p.year), p.form, p.house, group.subject || KIND_LABEL[group.kind]].filter(Boolean).join(' · ')}
-
+              {sibs.length > 0 && (
+                <> · <button className="linkish" onClick={props.onSibling} title="Siblings' reports are drafted to read very differently, and checked against each other">
+                  sibling of {sibs.map(knownAs).join(' and ')}
+                </button></>
+              )}
             </p>
           </div>
           <span className="row" style={{ flexWrap: 'nowrap' }}>
@@ -361,6 +384,8 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
           </span>
           </span>
         </div>
+
+        {maybe.map((q) => <SiblingAsk key={q.id} a={p} b={q} />)}
 
         {locked && (
           <div className="callout" style={{ marginTop: 14 }}>
@@ -372,10 +397,11 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
           {gradeKeys.map((k) => {
             const v = r.grades[k] ?? '';
             const f = tfields.find((x) => x.title === k);
+            const why = describe(k, v);
             if (f?.options.length) {
               const hit = f.options.find((o) => o.toLowerCase() === v.trim().toLowerCase());
               return (
-                <label key={k} className={`chip ${v && !hit ? 'bad' : ''}`} title={f.prompt || `One of ${f.options.join(', ')}`}><span>{k}</span>
+                <label key={k} className={`chip ${v && !hit ? 'bad' : ''}`} title={why || f.prompt || `One of ${f.options.join(', ')}`}><span>{k}</span>
                   <select value={hit ?? v} onChange={(e) => setGrade(k, e.target.value)} aria-label={k}>
                     <option value="">–</option>
                     {v && !hit && <option value={v}>{v} (not accepted)</option>}
@@ -385,7 +411,7 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
               );
             }
             return (
-              <label key={k} className="chip" title={f?.prompt || undefined}><span>{k}</span>
+              <label key={k} className="chip" title={why || f?.prompt || undefined}><span>{k}</span>
                 <input key={v} defaultValue={v} onBlur={(e) => e.target.value !== v && setGrade(k, e.target.value)} aria-label={k} />
               </label>
             );
@@ -393,34 +419,11 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
           <button className="btn ghost sm" onClick={() => { const k = prompt('Name of the grade (for example Effort)'); if (k?.trim()) setGrade(k.trim(), ''); }}>
             <Icon name="plus" size={13} /> Grade
           </button>
-        </div>
-
-        <LastTarget report={r} cycle={cycle} />
-
-        {group.kind !== 'subject' && <AcademicPicture pupil={p} cycle={cycle} report={r} onPaste={props.onPasteGrades} />}
-
-        <div className="evidence">
-          <div className="spread">
-            <h3>Notes this term</h3>
-          </div>
-          {notes.length ? (
-            <ul>{notes.map((n) => <li key={n.id}><time>{n.date.slice(5).split('-').reverse().join('/')}</time>{n.text}</li>)}</ul>
-          ) : (
-            <p className="muted small" style={{ margin: '6px 0' }}>Nothing recorded. One or two specific moments make all the difference to a draft.</p>
-          )}
-          <form className="row" onSubmit={async (e) => {
-            e.preventDefault();
-            if (!note.trim()) return;
-            await db.notes.add({ id: uid(), pupilId: p.id, date: today(), text: note.trim(), context: group.kind === 'subject' ? group.subject : group.kind === 'tutor' ? 'Tutor' : 'House' });
-            setNote('');
-          }}>
-            <input type="text" className="grow" value={note} onChange={(e) => setNote(e.target.value)} placeholder={`Add a note about ${knownAs(p)}`} />
-            <button className="btn sm" disabled={!note.trim()}>Add</button>
-          </form>
+          {gradeKeys.some((k) => areaOf(k)) && <DescriptorsButton />}
         </div>
 
         {r.query && (
-          <div className="callout warn" style={{ marginBottom: 12 }}>
+          <div className="callout warn" style={{ marginTop: 12 }}>
             <div className="spread">
               <span><b>The draft came back with a question:</b> {r.query}</span>
               <button className="btn ghost sm" onClick={() => db.reports.update(r.id, { query: '' })}>Dismiss</button>
@@ -429,16 +432,9 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
         )}
         </fieldset>
 
-        <div className="guide small spread">
-          <span>
-            <b>This cycle:</b> {ruleSummary(setup)}{setup.target === 'required' ? ', target required' : setup.target === 'off' ? ', no target needed' : ''}{setup.paragraphs ? ', paragraphs allowed' : ''}
-            {setup.guidance.trim() && <span className="muted"> · {setup.guidance.trim()}</span>}
-          </span>
-          {!locked && <button className="btn ghost sm" onClick={props.onSettings}>Change</button>}
-        </div>
-        <div className="paper">
+        <div className="paper" style={{ marginTop: 14 }}>
           <textarea ref={ta} value={text} lang="en-GB" spellCheck={!locked} autoFocus={!locked} readOnly={locked} onChange={(e) => change(e.target.value)} onBlur={flush}
-            placeholder={`Write ${knownAs(p)}'s report here, or use Draft the set for a first version in your voice.`} />
+            placeholder={`Write ${knownAs(p)}'s report here, or use Draft the set for a first version in your voice. The notes, grades and history it draws on are in Evidence, on the right.`} />
           <footer>
             <LengthMeter m={m} setup={setup} />
             <div className="grow" />
@@ -459,44 +455,134 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
         <p className="muted small" style={{ marginTop: 10 }}>
           <kbd>Alt</kbd> <kbd>↓</kbd> next pupil · <kbd>Alt</kbd> <kbd>↑</kbd> previous{locked ? ' · archived, read-only' : ' · saved automatically'}
         </p>
+
+        <div className="checks">
+          <Checks issues={props.issues} report={{ ...r, text }} />
+        </div>
       </div>
     </div>
   );
 }
 
-/** The count, with a bar marking the minimum and maximum against the hard maximum. */
+/** Two pupils who share a surname: are they brothers and sisters? Asked once, answered by hand. */
+function SiblingAsk({ a, b }: { a: Pupil; b: Pupil }) {
+  const d = useData();
+  const where = [b.year && (/^\d+$/.test(b.year.trim()) ? `Year ${b.year.trim()}` : b.year), b.form, b.house].filter(Boolean).join(', ');
+  return (
+    <div className="callout spread" style={{ marginTop: 12 }}>
+      <span><b>Possible sibling:</b> {fullName(b)}{where ? ` (${where})` : ''} shares {knownAs(a)}'s surname. Siblings' reports are written to read very differently.</span>
+      <span className="row" style={{ flexWrap: 'nowrap' }}>
+        <button className="btn sm" onClick={async () => { await setSiblings(a, b, true); d.toast(`${knownAs(a)} and ${knownAs(b)} recorded as siblings`); }}>Siblings</button>
+        <button className="btn ghost sm" onClick={() => setSiblings(a, b, false)}>Not siblings</button>
+      </span>
+    </div>
+  );
+}
+
+/** Everything a report is written from: last time's target, the academic picture, notes, and the cycle's settings. */
+function Evidence(props: { report: Report; pupil: Pupil; cycle: Cycle; group: Group; setup: Rule; onPasteGrades: () => void; onSettings: () => void }) {
+  const d = useData();
+  const { report: r, pupil: p, cycle, group, setup } = props;
+  const [note, setNote] = useState('');
+  const locked = !!cycle.closed;
+  const notes = notesFor(d, r, cycle).filter((n) => !locked || n.date <= cycleEnd(cycle));
+  return (
+    <fieldset className="lock stack" disabled={locked} style={{ gap: 14 }}>
+      <div className="evidence">
+        <h3>Notes this term</h3>
+        {notes.length ? (
+          <ul>{notes.map((n) => <li key={n.id}><time>{n.date.slice(5).split('-').reverse().join('/')}</time>{n.text}</li>)}</ul>
+        ) : (
+          <p className="muted small" style={{ margin: '6px 0' }}>Nothing recorded. One or two specific moments make all the difference to a draft.</p>
+        )}
+        <form className="row" style={{ flexWrap: 'nowrap' }} onSubmit={async (e) => {
+          e.preventDefault();
+          if (!note.trim()) return;
+          await db.notes.add({ id: uid(), pupilId: p.id, date: today(), text: note.trim(), context: group.kind === 'subject' ? group.subject : group.kind === 'tutor' ? 'Tutor' : 'House' });
+          setNote('');
+        }}>
+          <input type="text" className="grow" value={note} onChange={(e) => setNote(e.target.value)} placeholder={`Add a note about ${knownAs(p)}`} />
+          <button className="btn sm" disabled={!note.trim()}>Add</button>
+        </form>
+      </div>
+
+      <LastTarget report={r} cycle={cycle} />
+
+      {group.kind !== 'subject' && <AcademicPicture pupil={p} cycle={cycle} report={r} onPaste={props.onPasteGrades} />}
+
+      <div className="guide small spread">
+        <span>
+          <b>This cycle:</b> {ruleSummary(setup)}{setup.target === 'required' ? ', target required' : setup.target === 'off' ? ', no target needed' : ''}{setup.paragraphs ? ', paragraphs allowed' : ''}
+          {setup.guidance.trim() && <span className="muted"> · {setup.guidance.trim()}</span>}
+        </span>
+        {!locked && <button className="btn ghost sm" onClick={props.onSettings}>Change</button>}
+      </div>
+    </fieldset>
+  );
+}
+
+/** My reports this cycle on the pupil's brothers and sisters, to read beside this one. */
+function Sibling({ report, pupil }: { report: Report; pupil: Pupil }) {
+  const d = useData();
+  const sibs = siblingsOf(pupil, d.pupils);
+  const theirs = siblingReports(d, report);
+  return (
+    <>
+      <p className="muted small" style={{ margin: 0 }}>
+        Parents read siblings' reports side by side. Drafts give each sibling a different shape, and the checks flag shared wording, the same opening and the same overall shape.
+      </p>
+      {sibs.map((s) => {
+        const rs = theirs.filter((x) => x.pupilId === s.id);
+        return (
+          <div key={s.id}>
+            <div className="past-h spread">
+              <b>{fullName(s)}</b>
+              <button className="btn ghost sm" title="Undo: they are not siblings" onClick={() => setSiblings(pupil, s, false)}>Not siblings</button>
+            </div>
+            {rs.length ? rs.map((x) => (
+              <div key={x.id}>
+                <div className="muted small">{KIND_LABEL[x.kind]} report</div>
+                <p className="past">{x.text}</p>
+              </div>
+            )) : <p className="muted small">No report on {knownAs(s)} this cycle yet. Whichever is written second is checked against the first.</p>}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+/** The count against the band every report must land in: within 10% of the hard limit. */
 function LengthMeter({ m, setup }: { m: ReturnType<typeof measure>; setup: Rule }) {
-  const unit = setup.unit === 'words' ? 'words' : setup.spaces ? 'chars' : 'chars (no spaces)';
+  const unit = setup.unit === 'words' ? 'words' : setup.spaces ? 'chars' : 'chars, no spaces';
   const at = (n: number) => `${Math.min(100, (n / m.hard) * 100)}%`;
-  const say = {
-    empty: '', ok: 'within the range', short: 'under the minimum', long: 'over the maximum', over: 'over the hard limit',
-  }[m.state];
+  const say = { empty: '', ok: 'within 10% of the hard limit', short: `${m.lo - m.n} short of 90% of the hard limit`, over: 'over the hard limit' }[m.state];
   return (
     <span className="row" style={{ gap: 8, flexWrap: 'nowrap' }}
-      title={`${m.min ? `Minimum ${m.min}, ` : ''}maximum ${m.max}, hard limit ${m.hard} ${m.unit}${say ? `; this is ${say}` : ''}`}>
+      title={`Every report runs to ${m.lo}–${m.hard} ${m.unit}: within 10% of the hard limit${say ? `. This is ${say}` : ''}`}>
       <span className="lenbar" aria-hidden>
         <i className={`is-${m.state}`} style={{ width: at(m.n) }} />
-        {m.min > 0 && <b style={{ left: at(m.min) }} />}
-        {m.hard > m.max && <b style={{ left: at(m.max) }} />}
+        <b style={{ left: at(m.lo) }} />
       </span>
-      <span className={`meter is-${m.state}`}>{m.n} / {setup.hardMin && m.min ? `${m.min}–` : ''}{m.max} {unit}{m.state === 'over' ? ' · over the hard limit' : ''}</span>
+      <span className={`meter is-${m.state}`}>{m.n} / {m.lo}–{m.hard} {unit}{m.state === 'short' ? ` · ${m.lo - m.n} to go` : m.state === 'over' ? ` · ${m.n - m.hard} over` : ''}</span>
     </span>
   );
 }
 
-function Checks({ issues, report }: { issues: Issue[]; report: Report }) {
-  if (!report.text.trim()) return <p className="muted">Checks appear as you write: names, pronouns, length, repeated phrases across the set, wording that reads as machine-written, and whether there is a target.</p>;
-  if (!issues.length) return <div className="callout ok"><b>Nothing to flag.</b> Names, pronouns, length, repetition and wording all look sound.</div>;
+function Checks({ issues, report }: { issues: Issue[]; report: Pick<Report, 'text'> }) {
+  if (!report.text.trim()) return <p className="muted small">Checks appear here as you write: length, names, pronouns, siblings, repeated phrases across the set, wording that reads as machine-written, and whether there is a target.</p>;
+  if (!issues.length) return <div className="callout ok"><b>Nothing to flag.</b> Length, names, pronouns, repetition and wording all look sound.</div>;
   const order = { error: 0, warn: 1, info: 2 };
+  const red = issues.filter((i) => i.level === 'error').length;
   return (
     <>
+      <h3>Checks{red > 0 && <span className="muted small" style={{ textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}> · {red} red to resolve before marking final</span>}</h3>
       {[...issues].sort((a, b) => order[a.level] - order[b.level]).map((i) => (
         <div key={i.id} className={`issue ${i.level}`}>
           <i />
           <div>{i.msg}{i.detail && <pre>{i.detail}</pre>}</div>
         </div>
       ))}
-      <p className="muted small">Red items must be resolved before a report can be marked final. Spelling is underlined in the editor by your browser.</p>
     </>
   );
 }

@@ -203,7 +203,7 @@ describe('iSAMS grade summary', () => {
   it('says so when nothing stands out, and ignores grades on another scale', () => {
     const even = analyse(parseGradeSheet('Report Type ART (A)\nEffort: 3\nAttainment: 3\nReport Type MUSIC (B)\nEffort: 3\nAttainment: 3'));
     expect(even.headlines).toEqual([]);
-    expect(even.note).toBe('Nothing stands out: mostly 3s across 2 subjects.');
+    expect(even.note).toBe('Nothing stands out: mostly 3s across 2 subjects, which is sound with room for improvement.');
     const gcse = analyse(parseGradeSheet('Report Type ART (A)\nEffort: 2\nAttainment: 7\nReport Type MUSIC (B)\nEffort: 1\nAttainment: 4'));
     expect(gcse.usable).toEqual(['Effort']);
     const letters = analyse(parseGradeSheet('Report Type ART (A)\nAttainment: B'));
@@ -243,12 +243,12 @@ describe('grades in the drafting prompt', () => {
       briefs: [{
         pupil, grades: {}, notes: [], previous: [], others: [],
         grid: { keys: a.keys, text: gridText(rows, a.keys) },
-        headlines: chosen(a).map((h) => `${h.tone === 'strength' ? 'Strength' : 'Needs support'}: ${h.text}`),
+        headlines: chosen(a).map((h) => `${h.label}: ${h.text}`),
       }],
     });
     expect(prompt).toContain('Grades in every subject this cycle, as Preparation/Participation/Behaviour/Attainment (1 is the best grade, 5 the weakest): Art 2/3/3/3; Biology 2/3/2/4;');
     expect(prompt).toContain('- Strength: Physics: attainment 2 (usually 3); behaviour 1 (the best in any subject)');
-    expect(prompt).toContain('- Needs support: Classical Civilisation:');
+    expect(prompt).toContain('- Needs work: Classical Civilisation:');
     expect(prompt).toContain('without quoting grade numbers');
   });
 });

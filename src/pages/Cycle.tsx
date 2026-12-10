@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { closeCycle, db, newCycle, reopenCycle, saveSettings, setCurrentCycle, today, uid } from '../db';
 import { closeSummary, nextTerm } from '../lib/close';
 import { andList } from '../lib/templates';
-import { cycleEnd, DEFAULT_LIMITS, KIND_LABEL, KINDS, rule, rules, ruleSummary, sameRules, type Cycle, type Kind, type Limit, type Rule } from '../types';
+import { band, cycleEnd, DEFAULT_LIMITS, KIND_LABEL, KINDS, rule, rules, ruleSummary, sameRules, type Cycle, type Kind, type Limit, type Rule } from '../types';
 import { Commit, Dialog, Field, Icon, useData } from '../ui';
 
 type Rules = Record<Kind, Rule>;
@@ -13,8 +13,7 @@ export const applyPatch = (r: Rule, p: RulePatch): Rule => rule({ ...r, ...(type
 
 /**
  * The settings for English Teacher, Tutor and Houseparent reports side by side, one column each.
- * Numbers and text commit when you leave the box, so the minimum, maximum and hard maximum are only
- * reconciled (minimum ≤ maximum ≤ hard maximum) once you have finished typing.
+ * Length is one number, the hard limit iSAMS takes: every report runs to within 10% of it.
  */
 export function RuleTable(props: { value: Partial<Record<Kind, Limit>>; onPatch: (k: Kind, p: RulePatch) => void; focus?: Kind }) {
   const R = rules(props.value);
@@ -58,15 +57,12 @@ export function RuleTable(props: { value: Partial<Record<Kind, Limit>>; onPatch:
               {r.unit === 'words' ? <span className="muted">n/a</span> : r.spaces ? 'Yes' : 'No'}
             </label>
           ))}
-          {row('Minimum', 'amber below; 0 for none', (k, r) => (
-            <span className="num"><Commit type="number" min={0} disabled={!r.on} aria-label={`${KIND_LABEL[k]}: minimum`} value={String(r.min)} onCommit={(v) => set(k, { min: n(v) })} /> <span className="muted small">{unit(r)}</span></span>
+          {row('Hard limit', 'what iSAMS takes', (k, r) => (
+            <span className="num"><Commit type="number" min={1} disabled={!r.on} aria-label={`${KIND_LABEL[k]}: hard limit`} value={String(r.hard)}
+              onCommit={(v) => { const h = Math.max(1, n(v)); set(k, { hard: h, max: h }); }} /> <span className="muted small">{unit(r)}</span></span>
           ))}
-          {row('Maximum', 'amber above', (k, r) => (
-            <span className="num"><Commit type="number" min={1} disabled={!r.on} aria-label={`${KIND_LABEL[k]}: maximum`} value={String(r.max)} onCommit={(v) => set(k, { max: Math.max(1, n(v)) })} /> <span className="muted small">{unit(r)}</span></span>
-          ))}
-          {row('Hard maximum', 'what iSAMS takes; red above', (k, r) => (
-            <span className="num"><Commit type="number" min={1} disabled={!r.on} aria-label={`${KIND_LABEL[k]}: hard maximum`} value={String(r.hard)}
-              onCommit={(v) => { const h = Math.max(1, n(v)); set(k, (cur) => (h < cur.max ? { hard: h, max: h } : { hard: h })); }} /> <span className="muted small">{unit(r)}</span></span>
+          {row('Every report', 'within 10% of the hard limit; red outside', (k, r) => (
+            <span className="muted small">{band(r).lo}–{r.hard} {unit(r)}; drafts aim for about {Math.round(r.hard * 0.95)}</span>
           ))}
           {row('Target or next step', 'if missing', (k, r) => (
             <select value={r.target} disabled={!r.on} aria-label={`${KIND_LABEL[k]}: target`} onChange={(e) => set(k, { target: e.target.value as Rule['target'] })}>
@@ -172,7 +168,7 @@ export function CycleDialog(props: { cycle?: Cycle; focus?: Kind; /** A suggeste
       </div>
 
       <p className="muted small">
-        Choose which reports you are writing this time and set each one to what the school asks for. Under the minimum or over the maximum shows amber while you write; over the hard maximum is red and stops a report being marked final, so set it to what iSAMS will accept.
+        Choose which reports you are writing this time and set each one to what the school asks for. Set the hard limit to what iSAMS will accept. Every report must run to within 10% of it: drafts aim for 92 to 98%, and anything under 90% or over the limit is red and cannot be marked final.
       </p>
       <RuleTable value={draft} onPatch={(k, p) => setDraft({ ...latest.current, [k]: applyPatch(latest.current[k], p) })} focus={props.focus} />
 

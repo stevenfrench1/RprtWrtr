@@ -1,12 +1,15 @@
 import { useMemo, useState } from 'react';
 import { db } from '../db';
-import { sheetFor } from '../lib/brief';
-import { analyse, list, namesIn, parseGradeSheet, type Analysis, type Headline, type SheetRow } from '../lib/grades';
+import { pictureFor, sheetFor } from '../lib/brief';
+import { describe, isAttainment, isFifthForm } from '../lib/descriptors';
+import { analyse, list, minorTest, namesIn, parseGradeSheet, type Analysis, type Headline, type SheetRow } from '../lib/grades';
 import { clearGradeSheet, saveGradeSheet } from '../lib/importer';
 import { fullName, knownAs, type Cycle, type Pupil, type Report } from '../types';
 import { Dialog, Icon, useData } from '../ui';
+import { DescriptorsButton } from './Descriptors';
 
-const TONE: Record<Headline['tone'], [string, string]> = { strength: ['ok', 'Strength'], support: ['warn', 'Support'] };
+/** Pill colour for each headline label: blue-green for strengths, amber for room to improve, red for a concern. */
+const PILL: Record<string, string> = { Strength: 'ok', 'Relative strength': 'ok', 'Room to improve': 'info', 'Needs work': 'warn', Concern: 'error' };
 
 /**
  * A pupil's grades across every subject this cycle, with the one or two headlines that should
@@ -15,8 +18,8 @@ const TONE: Record<Headline['tone'], [string, string]> = { strength: ['ok', 'Str
 export function AcademicPicture(props: { pupil: Pupil; cycle: Cycle; report?: Report; onPaste: () => void; open?: boolean }) {
   const d = useData();
   const { pupil: p, cycle, report } = props;
-  const rows = useMemo(() => sheetFor(d, p.id, cycle.id), [d.reports, p.id, cycle.id]); // eslint-disable-line
-  const a = useMemo(() => analyse(rows), [rows]);
+  const pic = useMemo(() => pictureFor(d, p.id, cycle.id), [d.reports, d.settings.minorSubjects, p, cycle.id]); // eslint-disable-line
+  const { rows, a } = pic;
   const on = report?.focus ?? a.picked;
   const toggle = (id: string) => report && db.reports.update(report.id, { focus: on.includes(id) ? on.filter((x) => x !== id) : [...on, id] });
   const shown = a.headlines.filter((h) => on.includes(h.id));
@@ -39,7 +42,8 @@ export function AcademicPicture(props: { pupil: Pupil; cycle: Cycle; report?: Re
       <div className="spread">
         <h3>Academic picture</h3>
         <span className="row" style={{ gap: 4 }}>
-          {rows.length > 0 && <span className="muted small">{rows.length} subjects · 1 best, 5 weakest</span>}
+          {rows.length > 0 && <span className="muted small">{rows.length} subjects</span>}
+          {rows.length > 0 && <DescriptorsButton label="Descriptors" />}
           <button className="btn ghost sm" onClick={props.onPaste}>
             <Icon name="down" size={13} /> {rows.length ? 'Replace' : 'Paste grades from iSAMS'}
           </button>
@@ -78,7 +82,12 @@ export function AcademicPicture(props: { pupil: Pupil; cycle: Cycle; report?: Re
           {!report && a.headlines.length > 0 && <p className="muted small">Suggested headlines; tick or change them beside the report on the Write screen.</p>}
           <details open={props.open}>
             <summary className="small">All grades</summary>
-            <GradeGrid rows={rows} a={a} />
+            <GradeGrid rows={rows} a={a} minor={pic.minor} gcse={pic.gcse} />
+            <p className="muted small" style={{ margin: '4px 0 0' }}>
+              1 to 5 grades mean what the school's descriptors say: 3 is sound with room for improvement, 4 needs work, 5 is a concern.
+              {pic.gcse && ' Attainment is the current GCSE grade (9 best).'}
+              {pic.minorRows.length > 0 && ` Greyed subjects (${list(pic.minorRows.map((r) => r.subject))}) are low emphasis: they only feature when well apart from the rest.`}
+            </p>
             <button className="btn ghost sm danger" style={{ marginTop: 6 }}
               onClick={() => confirm(`Remove ${knownAs(p)}'s grades for ${cycle.name}?`) && clearGradeSheet(p.id, cycle.id)}>
               <Icon name="trash" size={13} /> Remove these grades
@@ -91,10 +100,9 @@ export function AcademicPicture(props: { pupil: Pupil; cycle: Cycle; report?: Re
 }
 
 function HeadlineText({ h }: { h: Headline }) {
-  const [cls, label] = TONE[h.tone];
   return (
     <span className="head">
-      <span className={`pill ${cls}`}>{label}</span>
+      <span className={`pill ${PILL[h.label] ?? (h.tone === 'strength' ? 'ok' : 'warn')}`}>{h.label}</span>
       <span>{h.text}</span>
     </span>
   );
@@ -102,25 +110,29 @@ function HeadlineText({ h }: { h: Headline }) {
 
 const short = (k: string) => (k.length > 13 ? `${k.slice(0, 11)}…` : k);
 
-export function GradeGrid({ rows, a }: { rows: SheetRow[]; a: Analysis }) {
+export function GradeGrid({ rows, a, minor, gcse }: { rows: SheetRow[]; a: Analysis; minor?: (subject: string) => boolean; gcse?: boolean }) {
   return (
     <div style={{ overflowX: 'auto' }}>
       <table className="gradegrid tint">
         <thead>
-          <tr><th>Subject</th>{a.keys.map((k) => <th key={k} title={k}>{short(k)}</th>)}</tr>
+          <tr><th>Subject</th>{a.keys.map((k) => <th key={k} title={gcse && isAttainment(k) ? `${k}: current GCSE grade, 9 best` : k}>{short(k)}</th>)}</tr>
         </thead>
         <tbody>
-          {rows.map((r) => (
-            <tr key={r.subject}>
-              <td title={r.author ? `By ${r.author}` : undefined}>{r.subject}</td>
-              {a.keys.map((k) => {
-                const v = r.grades[k] ?? '';
-                const n = Number(v);
-                const tint = a.usable.includes(k) && Number.isInteger(n) && n >= 1 && n <= 5 ? `g${n}` : '';
-                return <td key={k} className={tint}>{v || '–'}</td>;
-              })}
-            </tr>
-          ))}
+          {rows.map((r) => {
+            const low = !!minor?.(r.subject);
+            return (
+              <tr key={r.subject} className={low ? 'minor' : ''}>
+                <td title={[r.author && `By ${r.author}`, low && 'Low-emphasis subject'].filter(Boolean).join('. ') || undefined}>{r.subject}</td>
+                {a.keys.map((k) => {
+                  const v = r.grades[k] ?? '';
+                  const n = Number(v);
+                  const tint = !low && a.usable.includes(k) && Number.isInteger(n) && n >= 1 && n <= 5 ? `g${n}` : '';
+                  const tip = gcse && isAttainment(k) ? (v ? `Current GCSE grade ${v}` : undefined) : describe(k, v) || undefined;
+                  return <td key={k} className={tint} title={tip}>{v || '–'}</td>;
+                })}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -133,7 +145,9 @@ export function GradePaste(props: { pupil: Pupil; cycle: Cycle; onClose: () => v
   const { pupil: p, cycle } = props;
   const [text, setText] = useState('');
   const rows = useMemo(() => parseGradeSheet(text), [text]);
-  const a = useMemo(() => analyse(rows), [rows]);
+  const minor = useMemo(() => minorTest(d.settings.minorSubjects), [d.settings.minorSubjects]);
+  const gcse = isFifthForm(p);
+  const a = useMemo(() => analyse(rows, { minor, gcse }), [rows, minor, gcse]);
   const named = useMemo(() => (text.trim() ? namesIn(text, d.pupils) : []), [text, d.pupils]);
   const wrong = named.length > 0 && !named.some((x) => x.id === p.id);
   const had = useMemo(() => sheetFor(d, p.id, cycle.id).length, [d.reports, p.id, cycle.id]); // eslint-disable-line
@@ -165,7 +179,7 @@ export function GradePaste(props: { pupil: Pupil; cycle: Cycle; onClose: () => v
       </>}>
       <p className="muted small">
         In iSAMS, open {knownAs(p)}'s reports for this cycle, select the subject grades (or the whole page), copy, and paste below.
-        Grades run from 1 (best) to 5 (weakest).{had > 0 && ' This replaces the grades already saved for this cycle.'}
+        Grades run from 1 (best) to 5 and mean what the school's descriptors say{gcse ? '; Attainment is the current GCSE grade' : ''}.{had > 0 && ' This replaces the grades already saved for this cycle.'}
       </p>
       <textarea rows={7} autoFocus value={text} onChange={(e) => setText(e.target.value)} onKeyDown={keys}
         placeholder={'Report Type ART (3W/AR)\nBy: …\nPreparation: 2\nParticipation: 3\nBehaviour: 3\nAttainment Grade: 3\n…'} />
@@ -190,7 +204,7 @@ export function GradePaste(props: { pupil: Pupil; cycle: Cycle; onClose: () => v
               {a.headlines.filter((h) => a.picked.includes(h.id)).map((h) => <li key={h.id} className="on"><HeadlineText h={h} /></li>)}
             </ul>
           ) : a.note && <p className="small">{a.note}</p>}
-          <GradeGrid rows={rows} a={a} />
+          <GradeGrid rows={rows} a={a} minor={minor} gcse={gcse} />
         </>
       )}
     </Dialog>

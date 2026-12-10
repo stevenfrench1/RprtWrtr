@@ -7,6 +7,7 @@ import { DEFAULT_LIMITS, rules, sameRules, type Cycle, type LimitTemplate } from
 import { Commit, Field, Icon, useData } from '../ui';
 import { applyPatch, closedOn, CloseCycleDialog, confirmReopen, CycleDialog, RuleLines, RuleTable } from './Cycle';
 import { ScaleControl } from './Progress';
+import { DescriptorsButton } from './Descriptors';
 
 export function SettingsPage() {
   const d = useData();
@@ -38,7 +39,7 @@ export function SettingsPage() {
           <h2>Report cycles</h2>
           <button className="btn sm" onClick={() => setDialog({})}><Icon name="plus" size={13} /> Start a cycle</button>
         </div>
-        <p className="muted small">Each cycle says which of your English Teacher, Tutor and Houseparent reports are written, how long each should be (minimum, maximum and the hard maximum iSAMS accepts) and what each must contain. Start a cycle from a template and adjust it; changing a cycle never alters the template. The current cycle is the one you are writing. When its reports are done, close it: a closed cycle is archived, its reports kept read-only as the history later cycles draw on, and it can be reopened if something needs changing.</p>
+        <p className="muted small">Each cycle says which of your English Teacher, Tutor and Houseparent reports are written, the hard limit iSAMS accepts (every report runs to within 10% of it) and what each must contain. Start a cycle from a template and adjust it; changing a cycle never alters the template. The current cycle is the one you are writing. When its reports are done, close it: a closed cycle is archived, its reports kept read-only as the history later cycles draw on, and it can be reopened if something needs changing.</p>
         {d.cycles.map((c) => {
           const tpl = templates.find((t) => sameRules(t.limits, c.limits));
           return (
@@ -85,7 +86,7 @@ export function SettingsPage() {
           <h2>Cycle templates</h2>
           <button className="btn sm" onClick={() => { const id = uid(); saveTemplates([...templates, { id, name: 'New template', limits: structuredClone(DEFAULT_LIMITS) }]); setOpenTpl(id); }}><Icon name="plus" size={13} /> Add template</button>
         </div>
-        <p className="muted small">A template is the settings for one kind of reporting round, such as interim grades with a short comment or full end-of-year reports: for each of English Teacher, Tutor and Houseparent, whether it is written, the minimum, maximum and hard maximum length, whether spaces count, whether a target is required, paragraphs, grade headings and guidance for drafts. The two supplied are starting points, not your school's figures.</p>
+        <p className="muted small">A template is the settings for one kind of reporting round, such as interim grades with a short comment or full end-of-year reports: for each of English Teacher, Tutor and Houseparent, whether it is written, the hard limit, whether spaces count, whether a target is required, paragraphs, grade headings and guidance for drafts. The two supplied are starting points, not your school's figures.</p>
         {templates.map((t) => {
           const used = d.cycles.filter((c) => sameRules(c.limits, t.limits)).length;
           const open = openTpl === t.id;
@@ -112,7 +113,18 @@ export function SettingsPage() {
       </div>
 
       <div className="card stack mt">
-        <h2>Grade scales</h2>
+        <div className="spread">
+          <h2>Grades and subjects</h2>
+          <DescriptorsButton />
+        </div>
+        <p className="muted small">
+          Behaviour, Participation, Preparation and Quality of Work grades mean exactly what the school's Attitude to Learning descriptors say, and every prompt carries them:
+          1 excellent, 2 good, 3 sound with room for improvement, 4 needs work, 5 a real concern. For the Fifth Form, Attainment is read as the current GCSE grade.
+        </p>
+        <Field label="Low-emphasis subjects" hint="Never a headline in tutor or houseparent reports; mentioned only when a grade there is well apart from the rest. Comma-separated; a subject matches if its name contains one of these.">
+          <Commit area rows={2} value={d.settings.minorSubjects} onCommit={(v) => saveSettings({ minorSubjects: v })} />
+        </Field>
+        <h3 className="mt">Grade scales</h3>
         <p className="muted small">Letter grades, percentages, marks out of a total and words such as Good or Excellent are put in order automatically. Numbered grades follow the school's scale, 1 best and 5 weakest, wherever every number under a heading lies between 1 and 5; change any heading that runs the other way. A heading with other numbers (GCSE 9 to 1, say) is not guessed: set it here, and until then a change is marked • and drafts are told only what the grade was.</p>
         {(() => {
           const headings = numberHeadings(d.reports);
@@ -131,9 +143,10 @@ export function SettingsPage() {
         <Field label="Also hide these words" hint="one per line or comma-separated">
           <Commit area rows={3} value={d.settings.hideWords} placeholder="e.g. the school's name, house names, the town" onCommit={(v) => saveSettings({ hideWords: v })} />
         </Field>
-        <Field label="Pupils per prompt" hint="smaller batches give more careful drafts; larger ones mean fewer pastes">
-          <select value={d.settings.perPrompt} onChange={(e) => saveSettings({ perPrompt: Number(e.target.value) })} style={{ width: 120 }}>
-            {[4, 6, 8, 12, 16, 25, 30].map((n) => <option key={n} value={n}>{n}</option>)}
+        <Field label="Pupils per prompt" hint="as many as fit means the fewest round trips; smaller batches give Claude less to hold at once">
+          <select value={d.settings.perPrompt} onChange={(e) => saveSettings({ perPrompt: Number(e.target.value) })} style={{ width: 220 }}>
+            <option value={0}>As many as fit (recommended)</option>
+            {[6, 10, 16, 20, 30, 40].map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
         </Field>
       </div>

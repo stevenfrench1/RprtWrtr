@@ -1,10 +1,12 @@
-import { currentCycle, cycleEnd, rule, type Cycle, type Group, type Report } from '../types';
+import { band, currentCycle, cycleEnd, knownAs, rule, type Cycle, type Group, type Kind, type Report } from '../types';
 import type { Data } from '../ui';
-import { analyse, chosen, gridText, type SheetRow } from './grades';
-import { buildPrompt, type PupilBrief } from './prompt';
+import { isFifthForm } from './descriptors';
+import { analyse, chosen, gradeKey, gridText, minorTest, type SheetRow } from './grades';
+import { buildFixPrompt, buildPrompt, type PupilBrief } from './prompt';
+import { shapeFor, siblingsOf } from './siblings';
 import { changeWords, gradeChanges, hasGrades, sameSubject, targetOf } from './progress';
 import { deName, namesByFile, pairKey, pairNotes, termOf } from './samples';
-import { fingerprint, neutralise, pickExemplars, recurringPhrases, usualLength, type Writing } from './voice';
+import { fingerprint, neutralise, pickExemplars, recurringPhrases, type Writing } from './voice';
 
 /** Everything the teacher has written that shows their voice: past reports dropped in, and reports they finished. */
 export function myWriting(d: Data, skip: Set<string> = new Set()): Writing[] {
@@ -90,7 +92,32 @@ export function gradesBefore(d: Data, r: Strand, cycle: Cycle) {
 
 /** The pupil's grades in every subject this cycle: colleagues' subject entries that carry grades, as pasted from iSAMS. */
 export function sheetFor(d: Pick<Data, 'reports'>, pupilId: string, cycleId: string): SheetRow[] {
-  return sheetReports(d, pupilId, cycleId).map((x) => ({ subject: x.subject || 'Subject', set: '', author: x.author, date: '', grades: x.grades }));
+  // Headings from a spreadsheet ("Preparation for Learning") are read as the summary names them ("Preparation").
+  return sheetReports(d, pupilId, cycleId).map((x) => ({
+    subject: x.subject || 'Subject', set: '', author: x.author, date: '',
+    grades: Object.fromEntries(Object.entries(x.grades).map(([k, v]) => [gradeKey(k), v])),
+  }));
+}
+
+/** The academic picture for a pupil this cycle: low-emphasis subjects kept apart, and GCSE grades for the Fifth Form. */
+export function pictureFor(d: Pick<Data, 'reports' | 'settings' | 'pupilMap'>, pupilId: string, cycleId: string) {
+  const rows = sheetFor(d, pupilId, cycleId);
+  const minor = minorTest(d.settings.minorSubjects);
+  const gcse = isFifthForm(d.pupilMap.get(pupilId));
+  const a = analyse(rows, { minor, gcse });
+  const main = rows.filter((r) => !minor(r.subject));
+  return { rows, a, gcse, minor, main: main.length ? main : rows, minorRows: main.length ? rows.filter((r) => minor(r.subject)) : [] };
+}
+
+/** My reports this cycle on a pupil's confirmed brothers and sisters, for the sibling checks and the Sibling tab. */
+export function siblingReports(d: Pick<Data, 'reports' | 'pupils'>, r: Pick<Report, 'pupilId' | 'cycleId'>): { pupilId: string; name: string; kind: Kind; text: string; id: string }[] {
+  const me = d.pupils.find((p) => p.id === r.pupilId);
+  if (!me) return [];
+  return siblingsOf(me, d.pupils).flatMap((s) =>
+    d.reports
+      .filter((x) => x.pupilId === s.id && x.cycleId === r.cycleId && x.mine && x.text.trim())
+      .map((x) => ({ pupilId: s.id, name: knownAs(s), kind: x.kind, text: x.text, id: x.id })),
+  );
 }
 
 const sheetReports = (d: Pick<Data, 'reports'>, pupilId: string, cycleId: string) =>
@@ -158,16 +185,22 @@ export function notesBehind(d: Pick<Data, 'reports' | 'cycleMap' | 'notes'>, r: 
   return cycle ? notesFor(d, r, cycle).filter((n) => n.date <= cycleEnd(cycle)) : [];
 }
 
-export function makeBrief(d: Data, r: Report, cycle: Cycle, withCurrent = false): PupilBrief {
+export function makeBrief(d: Data, r: Report, cycle: Cycle, withCurrent = false, batch: Set<string> = new Set()): PupilBrief {
   const last = lastTargetFor(d, r, cycle);
   const before = gradesBefore(d, r, cycle);
-  const sheet = r.kind === 'subject' ? [] : sheetFor(d, r.pupilId, r.cycleId);
-  const a = sheet.length ? analyse(sheet) : null;
+  const pupil = d.pupilMap.get(r.pupilId)!;
+  const pic = r.kind === 'subject' ? null : pictureFor(d, r.pupilId, r.cycleId);
+  const a = pic?.rows.length ? pic.a : null;
+  const keys = a ? a.keys : [];
+  const minor = minorTest(d.settings.minorSubjects);
+  const sibs = siblingsOf(pupil, d.pupils);
   return {
-    grid: a ? { keys: a.keys, text: gridText(sheet, a.keys) } : undefined,
-    headlines: a ? chosen(a, r.focus).map((h) => `${h.tone === 'strength' ? 'Strength' : 'Needs support'}: ${h.text}`) : [],
+    grid: a ? { keys, text: gridText(pic!.main, keys) } : undefined,
+    minorGrid: a && pic!.minorRows.length ? gridText(pic!.minorRows, keys) : undefined,
+    gcse: !!a && pic!.gcse,
+    headlines: a ? chosen(a, r.focus).map((h) => `${h.label}: ${h.text}`) : [],
     moved: a ? movedSince(d, r, cycle) : [],
-    pupil: d.pupilMap.get(r.pupilId)!,
+    pupil,
     grades: r.grades,
     before: before?.grades,
     beforeCycle: before?.cycle,
@@ -181,8 +214,19 @@ export function makeBrief(d: Data, r: Report, cycle: Cycle, withCurrent = false)
     others:
       r.kind === 'subject'
         ? []
-        : subjectReports(d, r).map((x) => ({ subject: x.subject, text: x.text, grades: x.grades, before: gradesBefore(d, x, cycle)?.grades })),
+        : subjectReports(d, r).map((x) => ({
+            subject: x.subject, text: x.text, grades: x.grades, before: gradesBefore(d, x, cycle)?.grades,
+            ...(minor(x.subject) ? { minor: true } : {}),
+          })),
     current: withCurrent ? r.text : undefined,
+    siblings: sibs.length
+      ? sibs.map((s) => ({
+          pupil: s,
+          inBatch: batch.has(s.id),
+          reports: d.reports.filter((x) => x.pupilId === s.id && x.cycleId === r.cycleId && x.mine && x.text.trim() && !batch.has(x.pupilId)).map((x) => ({ kind: x.kind, text: x.text })),
+        }))
+      : undefined,
+    shape: sibs.length ? shapeFor(pupil, d.pupils)?.text : undefined,
   };
 }
 
@@ -190,17 +234,16 @@ export function promptFor(d: Data, cycle: Cycle, group: Group, batch: Report[], 
   const writing = myWriting(d, new Set(batch.map((r) => r.id)));
   const limit = cycle.limits[group.kind];
   const r = rule(limit);
-  const usual = usualLength(writing, group.kind, r.unit, r.spaces);
-  // Examples near the length the teacher will actually write this time.
-  const aim = Math.max(r.min, Math.min(usual || Infinity, r.max * 0.85));
+  // Examples near the length every report now runs to: within 10% of the hard limit.
+  const aim = band(r).aim;
   const target = r.unit === 'chars' ? aim : aim * 6;
-  const exemplars = pickExemplars(writing, group.kind, group.subject, Number.isFinite(target) ? target : 0);
+  const exemplars = pickExemplars(writing, group.kind, group.subject, target);
+  const inBatch = new Set(batch.map((x) => x.pupilId));
   return buildPrompt({
     kind: group.kind,
     subject: group.subject,
     cycleName: cycle.name.replace(/\s*\(demo\)/, ''),
     limit,
-    usual,
     voice: d.settings.voice,
     fingerprint: fingerprint(writing),
     habits: recurringPhrases(writing).map((p) => p.phrase),
@@ -209,10 +252,29 @@ export function promptFor(d: Data, cycle: Cycle, group: Group, batch: Report[], 
       .sort((a, b) => b.date.localeCompare(a.date))
       .slice(0, 8)
       .map((l) => ({ before: l.before, after: l.after, pupil: d.pupilMap.get(l.pupilId) })),
-    briefs: batch.map((r) => makeBrief(d, r, cycle, withCurrent)),
+    briefs: batch.map((r) => makeBrief(d, r, cycle, withCurrent, inBatch)),
     everyone: d.pupils,
     hideWords: d.settings.hideWords,
     scales: d.scales,
+    minorSubjects: group.kind === 'subject' ? '' : d.settings.minorSubjects,
     instruction,
+  });
+}
+
+/** A prompt to bring drafts into the length band, keeping the teacher's wording. */
+export function fixPromptFor(d: Data, cycle: Cycle, group: Group, batch: Report[]) {
+  return buildFixPrompt({
+    kind: group.kind,
+    cycleName: cycle.name.replace(/\s*\(demo\)/, ''),
+    limit: cycle.limits[group.kind],
+    voice: d.settings.voice,
+    items: batch.map((r) => ({
+      pupil: d.pupilMap.get(r.pupilId)!,
+      text: r.text,
+      notes: notesFor(d, r, cycle),
+      grades: Object.entries(r.grades).filter(([, v]) => v?.trim()).map(([k, v]) => `${k} ${v}`).join('; ') || undefined,
+    })),
+    everyone: d.pupils,
+    hideWords: d.settings.hideWords,
   });
 }

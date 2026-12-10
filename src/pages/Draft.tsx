@@ -1,26 +1,30 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { db } from '../db';
-import { notesFor, promptFor } from '../lib/brief';
+import { fixPromptFor, notesFor, promptFor } from '../lib/brief';
 import { parseReply, type Parsed } from '../lib/prompt';
-import { fullName, knownAs, rule, ruleSummary, type Cycle, type Group, type Pupil, type Report } from '../types';
+import { batchSize, fullName, knownAs, rule, ruleSummary, type Cycle, type Group, type Pupil, type Report } from '../types';
 import { copyText, Dialog, Field, Icon, useData } from '../ui';
+
+const CLAUDE = 'https://claude.ai/new';
 
 /**
  * Drafting by copy and paste: the app builds a prompt with names removed, you
  * paste it into Claude, and paste the reply back; names are restored here.
+ * With `fix`, the reports given are brought inside the length band instead,
+ * keeping their wording.
  */
-export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report[]; single?: Report; onClose: () => void; onApplied: () => void }) {
+export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report[]; single?: Report; fix?: boolean; onClose: () => void; onApplied: () => void }) {
   const d = useData();
-  const { cycle, group, single } = props;
+  const { cycle, group, single, fix } = props;
   const candidates = single ? [single] : props.reports;
-  const [picked, setPicked] = useState<Set<string>>(() => new Set(candidates.filter((r) => single || !r.text.trim()).map((r) => r.id)));
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(candidates.filter((r) => single || fix || !r.text.trim()).map((r) => r.id)));
   const [instruction, setInstruction] = useState('');
   const [chunk, setChunk] = useState(0);
   const [step, setStep] = useState<1 | 2>(1);
   const [reply, setReply] = useState('');
   const [copied, setCopied] = useState(false);
-  const per = single ? 1 : d.settings.perPrompt;
   const setup = rule(cycle.limits[group.kind]);
+  const per = single ? 1 : batchSize(d.settings.perPrompt, setup);
 
   const batch = candidates.filter((r) => picked.has(r.id));
   const chunks = useMemo(() => {
@@ -30,7 +34,7 @@ export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report
   }, [batch.map((r) => r.id).join(), per]); // eslint-disable-line
   const now = chunks[Math.min(chunk, chunks.length - 1)] ?? [];
   const built = useMemo(
-    () => (now.length ? promptFor(d, cycle, group, now, instruction, !!single) : null),
+    () => (!now.length ? null : fix ? fixPromptFor(d, cycle, group, now) : promptFor(d, cycle, group, now, instruction, !!single)),
     [now, instruction, d.notes, d.settings], // eslint-disable-line
   );
   const leaks = built?.masker.leaks() ?? [];
@@ -71,16 +75,24 @@ export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report
     d.toast(`${k} note${k === 1 ? '' : 's'} moved to ${strays.length === 1 ? nameOf(strays[0].r) : `${strays.length} pupils`} and added to this prompt`);
   };
 
+  const filing = useRef(false);
   const apply = async () => {
+    if (filing.current || !parsed.length) return;
+    filing.current = true;
     const stamp = Date.now();
     await db.transaction('rw', db.reports, async () => {
       for (const p of parsed) {
         const r = now.find((x) => x.pupilId === p.pupilId);
-        if (r) await db.reports.update(r.id, { text: p.text, aiDraft: p.text, query: p.query, status: 'draft', copied: false, updatedAt: stamp });
+        if (!r) continue;
+        if (fix)
+          // Keep the first draft for learning unless the report was untouched, so the length fix is not taken for your edits.
+          await db.reports.update(r.id, { text: p.text, ...(r.text === r.aiDraft ? { aiDraft: p.text } : {}), copied: false, updatedAt: stamp });
+        else await db.reports.update(r.id, { text: p.text, aiDraft: p.text, query: p.query, status: 'draft', copied: false, updatedAt: stamp });
       }
     });
     props.onApplied();
-    d.toast(`${parsed.length} draft${parsed.length === 1 ? '' : 's'} in; names restored`);
+    d.toast(fix ? `${parsed.length} report${parsed.length === 1 ? '' : 's'} brought to length` : `${parsed.length} draft${parsed.length === 1 ? '' : 's'} in; names restored`);
+    filing.current = false;
     if (chunk + 1 < chunks.length) {
       setChunk(chunk + 1);
       setReply('');
@@ -88,10 +100,23 @@ export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report
       setStep(1);
     } else props.onClose();
   };
+  // A complete reply files itself: every pupil in this prompt found, so there is nothing to decide.
+  const complete = step === 2 && now.length > 0 && missing.length === 0 && parsed.length === now.length;
+  useEffect(() => {
+    if (!complete) return;
+    const t = setTimeout(apply, 900);
+    return () => clearTimeout(t);
+  }, [complete, reply]); // eslint-disable-line
+  const copy = async () => {
+    await copyText(built!.prompt);
+    setCopied(true);
+    setStep(2);
+    d.toast('Prompt copied; paste it into Claude, then paste the reply here');
+  };
 
   return (
     <Dialog
-      title={single ? `Redraft ${fullName(d.pupilMap.get(single.pupilId)!)}` : `Draft ${group.name}`}
+      title={fix ? `Fix length: ${group.name}` : single ? `Redraft ${fullName(d.pupilMap.get(single.pupilId)!)}` : `Draft ${group.name}`}
       onClose={props.onClose}
       head={
         <div className="steps">
@@ -104,17 +129,26 @@ export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report
           <>
             <span className="muted small">{chunks.length > 1 ? `Prompt ${chunk + 1} of ${chunks.length} · ` : ''}{now.length} pupil{now.length === 1 ? '' : 's'}</span>
             <span className="row">
-              <button className="btn" disabled={!built} onClick={async () => { await copyText(built!.prompt); setCopied(true); d.toast('Prompt copied; paste it into Claude'); }}>
-                <Icon name="copy" /> {copied ? 'Copied' : 'Copy prompt'}
+              <button className="btn" disabled={!built} onClick={copy} title="Copy the prompt and go to step 2">
+                <Icon name="copy" /> {copied ? 'Copied' : 'Copy only'}
               </button>
-              <button className="btn primary" disabled={!built} onClick={() => setStep(2)}>I have the reply <Icon name="arrow" /></button>
+              {built ? (
+                <a className="btn primary" href={CLAUDE} target="_blank" rel="noopener noreferrer" onClick={copy} title="Copies the prompt and opens Claude in a new tab">
+                  <Icon name="external" /> Copy and open Claude
+                </a>
+              ) : (
+                <button className="btn primary" disabled>Copy and open Claude</button>
+              )}
             </span>
           </>
         ) : (
           <>
-            <button className="btn ghost" onClick={() => setStep(1)}>Back</button>
+            <span className="row">
+              <button className="btn ghost" onClick={() => setStep(1)}>Back</button>
+              <button className="btn ghost" disabled={!built} onClick={() => copyText(built!.prompt).then(() => d.toast('Prompt copied again'))}>Copy prompt again</button>
+            </span>
             <button className="btn primary" disabled={!parsed.length} onClick={apply}>
-              Put {parsed.length || ''} draft{parsed.length === 1 ? '' : 's'} in{chunk + 1 < chunks.length ? ' and continue' : ''}
+              {complete ? 'Filing…' : `Put ${parsed.length || ''} ${fix ? 'report' : 'draft'}${parsed.length === 1 ? '' : 's'} in${chunk + 1 < chunks.length ? ' and continue' : ''}`}
             </button>
           </>
         )
@@ -122,12 +156,17 @@ export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report
     >
       {step === 1 ? (
         <>
+          {fix && (
+            <p className="muted small">
+              These drafts are outside {ruleSummary(setup, true)}. The prompt asks Claude to bring each into range while keeping your wording; where one is short it adds substance from your notes, never padding.
+            </p>
+          )}
           {!single && (
             <div>
               <div className="spread">
-                <h3>Pupils to draft</h3>
+                <h3>{fix ? 'Reports to fix' : 'Pupils to draft'}</h3>
                 <span className="row small">
-                  <button className="btn ghost sm" onClick={() => setPicked(new Set(candidates.filter((r) => !r.text.trim()).map((r) => r.id)))}>Unwritten only</button>
+                  {!fix && <button className="btn ghost sm" onClick={() => setPicked(new Set(candidates.filter((r) => !r.text.trim()).map((r) => r.id)))}>Unwritten only</button>}
                   <button className="btn ghost sm" onClick={() => setPicked(new Set(candidates.map((r) => r.id)))}>All</button>
                 </span>
               </div>
@@ -144,13 +183,17 @@ export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report
               </div>
             </div>
           )}
-          <p className="muted small">
-            This cycle's settings go into the prompt: {ruleSummary(setup)}, {setup.paragraphs ? 'paragraphs allowed' : 'one paragraph'}, {setup.target === 'off' ? 'no target' : setup.target === 'required' ? 'a target required' : 'a target asked for'}{setup.guidance.trim() ? ', and your guidance for this round' : ''}.
-          </p>
-          <Field label={single ? 'What should change?' : 'Anything particular for this batch?'} hint="(optional)">
-            <input type="text" value={instruction} onChange={(e) => setInstruction(e.target.value)}
-              placeholder={single ? 'e.g. Shorter; say less about the test and more about the debate' : 'e.g. This set had a difficult term after the trip was cancelled'} />
-          </Field>
+          {!fix && (
+            <>
+              <p className="muted small">
+                This cycle's settings go into the prompt: {ruleSummary(setup)}, {setup.paragraphs ? 'paragraphs allowed' : 'one paragraph'}, {setup.target === 'off' ? 'no target' : setup.target === 'required' ? 'a target required' : 'a target asked for'}{setup.guidance.trim() ? ', and your guidance for this round' : ''}. Grades are read through the school's attitude to learning descriptors.
+              </p>
+              <Field label={single ? 'What should change?' : 'Anything particular for this batch?'} hint="(optional)">
+                <input type="text" value={instruction} onChange={(e) => setInstruction(e.target.value)}
+                  placeholder={single ? 'e.g. Say less about the test and more about the debate' : 'e.g. This set had a difficult term after the trip was cancelled'} />
+              </Field>
+            </>
+          )}
           {leaks.length ? (
             <div className="callout error">
               <b>Check before copying.</b> These look like names that were not replaced, probably because they were typed in lower case in a note: {leaks.join(', ')}. Correct the note, or add the word to the hidden list in Settings.
@@ -168,7 +211,7 @@ export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report
               <button className="btn sm" onClick={adopt}>Move them here</button>
             </div>
           )}
-          {noNotes.length > 0 && (
+          {!fix && noNotes.length > 0 && (
             <div className="callout warn">
               {noNotesLine} Without notes a draft is shorter and comes back with a question for you; a quick note on each pupil first gives much better results.
             </div>
@@ -179,7 +222,7 @@ export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report
         </>
       ) : (
         <>
-          <Field label="Paste Claude's reply here">
+          <Field label="Paste Claude's reply here" hint="It files itself once every pupil is found.">
             <textarea className="promptbox" autoFocus value={reply} onChange={(e) => setReply(e.target.value)} placeholder={'=== P01 ===\n…'} />
           </Field>
           {reply.trim() && (

@@ -21,8 +21,10 @@ describe('cycle settings', () => {
     expect(rule({ unit: 'words', min: -5, max: 0 })).toMatchObject({ min: 0, max: 1, hard: 1 });
   });
   it('describes a rule in a line', () => {
-    expect(ruleSummary(rule({ unit: 'chars', min: 600, max: 850, hard: 900 }))).toBe('600–850 characters, hard limit 900');
-    expect(ruleSummary(rule({ unit: 'words', max: 150 }))).toBe('up to 150 words');
+    expect(ruleSummary(rule({ unit: 'chars', min: 600, max: 850, hard: 900 }))).toBe('810–900 characters (within 10% of the hard limit of 900)');
+    expect(ruleSummary(rule({ unit: 'words', max: 150 }), true)).toBe('135–150 words');
+    // An iSAMS minimum above 90% of the hard limit raises the floor.
+    expect(ruleSummary(rule({ unit: 'chars', min: 580, max: 600, hard: 600 }), true)).toBe('580–600 chars');
     expect(ruleSummary(rule({ unit: 'chars', max: 150, on: false }))).toBe('not in this cycle');
   });
   it('supplies templates for all three report types with a range and a hard maximum', () => {
@@ -33,8 +35,9 @@ describe('cycle settings', () => {
 
 describe('length against the cycle', () => {
   const limit: Limit = { unit: 'chars', min: 10, max: 20, hard: 30 };
-  it('places a count below, within, over the maximum and over the hard maximum', () => {
-    expect(['abc', 'a'.repeat(15), 'a'.repeat(25), 'a'.repeat(31)].map((t) => measure(t, limit).state)).toEqual(['short', 'ok', 'long', 'over']);
+  it('places a count under 90% of the hard limit, within 10% of it, and over it', () => {
+    expect(['abc', 'a'.repeat(25), 'a'.repeat(26), 'a'.repeat(27), 'a'.repeat(30), 'a'.repeat(31)].map((t) => measure(t, limit).state))
+      .toEqual(['short', 'short', 'short', 'ok', 'ok', 'over']);
   });
   it('can leave spaces out of a character count', () => {
     expect(measure('ab cd ef', { ...limit, spaces: false }).n).toBe(6);
@@ -46,11 +49,11 @@ describe('checks follow the cycle settings', () => {
   const base: CheckCtx = { pupil: barney, roster: [barney, ottilie], kind: 'subject', others: [], limit: { unit: 'words', min: 5, max: 12, hard: 15 } };
   const ids = (t: string, limit: Partial<Limit> = {}, extra: Partial<CheckCtx> = {}) =>
     runChecks(t, { ...base, ...extra, limit: { ...base.limit, ...limit } }).map((i) => `${i.id}:${i.level}`);
-  it('amber outside the range, red over the hard maximum', () => {
-    expect(ids('Barney should plan.')).toContain('short:warn');
-    expect(ids('Barney writes well and reads a lot; he should plan his essays more carefully now.')).toContain('long:warn');
+  it('red under 90% of the hard limit and over it, nothing within 10% of it', () => {
+    expect(ids('Barney should plan.')).toContain('length:error');
+    expect(ids('Barney writes well and reads a lot; he should plan his essays now.')).toContain('length:error');
     expect(ids('Barney writes well and reads a great deal at home; he should plan his essays far more carefully now.')).toContain('length:error');
-    expect(ids('Barney writes well. He should plan each essay.').filter((i) => /^(short|long|length)/.test(i))).toEqual([]);
+    expect(ids('Barney writes well and reads a lot; he should plan his essays more carefully now.').filter((i) => /^(short|long|length)/.test(i))).toEqual([]);
   });
   it('asks for a target as strictly as the cycle says', () => {
     const t = 'Barney writes well and reads a great deal.';
@@ -73,8 +76,8 @@ describe('prompt follows the cycle settings', () => {
   });
   it('gives the range and the hard maximum, the target rule, paragraphs and guidance', () => {
     const { prompt } = buildPrompt(input({ unit: 'chars', min: 1300, max: 1850, hard: 2000, spaces: false, target: 'off', paragraphs: true, guidance: 'Mention how Barnaby has settled.' }));
-    expect(prompt).toContain('between 1300 and 1850 characters not counting spaces');
-    expect(prompt).toContain('will not take more than 2000 characters');
+    expect(prompt).toContain('between 1840 and 1960 characters not counting spaces');
+    expect(prompt).toContain('will not take more than 2000');
     expect(prompt).toContain('No target or next step is wanted');
     expect(prompt).toContain("houseparent's reports");
     expect(prompt).toContain('with a blank line between paragraphs');

@@ -1,5 +1,6 @@
-import { rule, type GradeScale, type Kind, type Limit, type Note, type Pupil, type Verdict, type Voice } from '../types';
+import { band, KIND_LABEL, rule, type GradeScale, type Kind, type Limit, type Note, type Pupil, type Verdict, type Voice } from '../types';
 import { AI_TELLS } from './checks';
+import { isAttainment, LEVELS, legend, type Level } from './descriptors';
 import { describeGrades, isNumberGrade, scaleFor, scaleWords } from './progress';
 import { makeMasker, pronouns, type Masker } from './pseudo';
 
@@ -13,7 +14,7 @@ export interface PupilBrief {
   previous: { cycle: string; text: string; grades: Record<string, string>; mine?: boolean }[];
   /** The target set in the last report, and my verdict on it if I have given one. */
   target?: { cycle: string; text: string; mine?: boolean; verdict?: Verdict; note?: string };
-  others: { subject: string; text: string; grades: Record<string, string>; before?: Record<string, string> }[];
+  others: { subject: string; text: string; grades: Record<string, string>; before?: Record<string, string>; minor?: boolean }[];
   current?: string;
   /** Every subject's grades this cycle, from the pupil's iSAMS grade summary. */
   grid?: { keys: string[]; text: string };
@@ -21,6 +22,14 @@ export interface PupilBrief {
   headlines?: string[];
   /** Subject grades in the grid that have moved since that subject's last report. */
   moved?: string[];
+  /** Fifth Form: the attainment grade is the current GCSE grade, 9 best. */
+  gcse?: boolean;
+  /** Low-emphasis subjects' grades (Core PE, Learning Support …), kept apart from the grid. */
+  minorGrid?: string;
+  /** Confirmed brothers and sisters, with my reports on them this cycle, which this report must not resemble. */
+  siblings?: { pupil: Pupil; inBatch: boolean; reports: { kind: Kind; text: string }[] }[];
+  /** The shape this pupil's report takes, different from each sibling's. */
+  shape?: string;
 }
 
 export interface PromptInput {
@@ -28,8 +37,6 @@ export interface PromptInput {
   subject: string;
   cycleName: string;
   limit: Limit;
-  /** The teacher's usual length, in the limit's unit (0 or absent if not known). */
-  usual?: number;
   voice: Voice;
   fingerprint: string[];
   /** Phrases that recur across the teacher's own reports. */
@@ -42,6 +49,8 @@ export interface PromptInput {
   hideWords: string;
   /** Which way numeric grade headings run, by lower-cased heading. */
   scales?: Record<string, GradeScale>;
+  /** The low-emphasis subjects listed in Settings, for the instruction about them. */
+  minorSubjects?: string;
   instruction?: string;
 }
 
@@ -135,24 +144,15 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
   }
 
   const chars = r.unit === 'chars';
-  let lo = r.min || Math.round(r.max * (chars ? 0.75 : 0.8));
-  let hi = chars && !r.min ? Math.round(r.max * 0.95) : r.max;
-  // Where my own reports run shorter than this, my usual length is part of my voice: keep near it, never under the minimum.
-  const usual = input.usual && input.usual < hi ? input.usual : 0;
-  if (usual) {
-    lo = Math.max(r.min, Math.round(usual * 0.85));
-    hi = Math.min(r.max, Math.max(lo + Math.round(usual * 0.1), Math.round(usual * 1.15)));
-  }
+  // The first law: within 10% of the hard limit. Drafts are asked for the middle of the band, so a little
+  // miscounting either way still lands inside it.
+  const b = band(r);
+  const lo = Math.max(b.lo, Math.round(r.hard * 0.92));
+  const hi = Math.max(lo, Math.round(r.hard * 0.98));
   const per = r.spaces ? 6 : 5; // characters to a word, with and without the spaces counted
-  const unitWord = chars ? 'characters' : 'words';
-  const mineLen = !usual
-    ? ''
-    : usual < r.min
-      ? ` My own reports usually run shorter (about ${usual} ${unitWord}); reach the minimum with more from my notes, not with padding, and stay near it.`
-      : ` That is close to my usual length of about ${usual} ${unitWord}.`;
   const length = chars
-    ? `Each report should be between ${lo} and ${hi} characters ${r.spaces ? 'including' : 'not counting'} spaces (roughly ${Math.round(lo / per)} to ${Math.round(hi / per)} words).${mineLen} The school's system will not take more than ${r.hard} characters, so that is an absolute ceiling; count carefully, because a report that is too long cannot be used.`
-    : `Each report should be between ${lo} and ${hi} words, and never more than ${r.hard}.${mineLen}`;
+    ? `Each report must be between ${lo} and ${hi} characters ${r.spaces ? 'including' : 'not counting'} spaces (roughly ${Math.round(lo / per)} to ${Math.round(hi / per)} words). That is within 10% of the school's limit of ${r.hard} characters, and I use the space I am given: a report under ${b.lo} characters cannot go home, and the system will not take more than ${r.hard}, so that is an absolute ceiling. Count carefully, and reach the length with substance from what I have given you, never with padding.`
+    : `Each report must be between ${lo} and ${hi} words: within 10% of the school's limit of ${r.hard} words. Under ${b.lo} words it cannot go home, and never more than ${r.hard}. Reach the length with substance, never with padding.`;
   const bannedMine = v.banned
     .split(/[\n,;]/)
     .map((s) => s.trim())
@@ -161,7 +161,7 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
 
   L.push(
     '<what_matters>',
-    `Evidence. Everything you say about a pupil must come from what I have given you for that pupil: my notes, the grades, earlier reports${input.kind === 'subject' ? '' : ', the subject reports'}. Parents can tell at once when a report could be about anyone, so build each one around the particular incidents and details in my notes, and prefer one telling detail to three general virtues. If I have given you little for a pupil, write a shorter report and add a final line beginning "QUERY:" telling me what you would need to know; do not fill the space with generalities or invented examples.`,
+    `Evidence. Everything you say about a pupil must come from what I have given you for that pupil: my notes, the grades, earlier reports${input.kind === 'subject' ? '' : ', the subject reports'}. Parents can tell at once when a report could be about anyone, so build each one around the particular incidents and details in my notes, and prefer one telling detail to three general virtues. Every report must still reach the length below. If I have given you little for a pupil, build it from what there is (the grades read through the descriptors, earlier reports${input.kind === 'subject' ? '' : ', the subject reports'}) rather than from generalities or invented examples, and add a final line beginning "QUERY:" telling me what would make it better.`,
     '',
     `Honesty. Where the grades or notes show a problem, say so plainly and kindly; do not soften it into nothing or bury it under praise. The grades appear elsewhere on the report, so refer to what lies behind them rather than reciting them.${input.briefs.some((b) => b.headlines?.length) ? ' Where I have picked academic headlines for a pupil, they are the points the academic part of the report should rest on: make them in words, without quoting grade numbers, and do not walk through every subject.' : ''}`,
     '',
@@ -169,6 +169,18 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
     '',
     `Variety. These reports go home together and are compared in the car park. No two should open the same way or follow the same skeleton, and a phrase used in one should not turn up in another${habits.length ? ', apart from the recurring phrases of mine listed above, used sparingly' : ''}. Where my own habits above are fixed (how I open, how I close), keep to them and find the variety in what comes next.`,
     '',
+    ...(input.briefs.some((b) => b.siblings?.length)
+      ? [
+          `Siblings. Where a pupil's brother or sister is named, their parents will read the two reports side by side, so the reports must be very different in syntax, style, structure and focus: a different way in, a different order, a different sentence rhythm, a different emphasis, and not one shared phrase or image. Follow the shape I give for each sibling exactly; it is chosen to differ from the other's. Never compare the siblings or mention one in the other's report.`,
+          '',
+        ]
+      : []),
+    ...(input.kind !== 'subject' && input.minorSubjects?.trim() && input.briefs.some((b) => b.minorGrid || b.others.some((o) => o.minor))
+      ? [
+          `Supplementary subjects. ${input.minorSubjects.trim().replace(/,\s*([^,]*)$/, ' and $1')} carry little weight: hardly mention them, and only where I have picked one as a headline because it stands well apart from the pupil's other subjects.`,
+          '',
+        ]
+      : []),
     `Sounding like a person. Write plain, exact sentences of uneven length. Readers now recognise machine-written prose, and these give it away: lists of three adjectives or virtues; sentences balanced as "not only X but also Y"; a closing sentence that sums up what was just said; long dashes; and words such as ${tells.join(', ')}. Avoid all of them.${bannedMine.length ? ` I also never write: ${bannedMine.join('; ')}.` : ''}`,
     '',
     `Length. ${length}${r.paragraphs ? ' Paragraphs are fine where they help.' : ' Write each report as a single paragraph.'}`,
@@ -179,13 +191,30 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
 
   // Say which way numbered headings run, for those this batch actually gives as numbers.
   const numbered = new Map<string, string>();
+  const graded: Record<string, string>[] = [];
   for (const b of input.briefs)
-    for (const g of [b.grades, b.before ?? {}, ...b.previous.map((x) => x.grades), ...b.others.flatMap((o) => [o.grades, o.before ?? {}])])
+    for (const g of [b.grades, b.before ?? {}, ...b.previous.map((x) => x.grades), ...b.others.flatMap((o) => [o.grades, o.before ?? {}])]) {
+      graded.push(g);
       for (const [k, v] of Object.entries(g)) if (v && isNumberGrade(v)) numbered.set(k.trim().toLowerCase(), k.trim());
-  const legend = [...numbered.values()]
-    .filter((k) => scaleFor(input.scales, k))
+    }
+  for (const b of input.briefs) if (b.grid) graded.push(...gridGrades(b.grid));
+  const gcse = input.briefs.some((b) => b.gcse);
+  const scaleLines = [...numbered.values()]
+    .filter((k) => scaleFor(input.scales, k) && !(gcse && isAttainment(k)))
     .map((k) => scaleWords(k, scaleFor(input.scales, k)!));
-  if (legend.length) L.push(`How to read the grades. ${legend.join('. ')}.`, '');
+  const descriptors = legend(graded);
+  if (descriptors.length || scaleLines.length) {
+    L.push('<how_to_read_the_grades>');
+    if (descriptors.length)
+      L.push(
+        "Attitude to Learning grades run from 1 (best) to 5 and mean exactly what the school's descriptors say. The grades given here mean:",
+        ...descriptors.map((x) => `- ${x}`),
+        `Frame them accordingly, in your own words rather than the descriptor's: ${([1, 2, 3, 4, 5] as Level[]).map((n) => `a ${n} is ${LEVELS[n].frame}`).join('; ')}.`,
+      );
+    if (gcse) L.push("For Fifth Form pupils, Attainment is the pupil's current GCSE grade, from 9 (best) to 1; it is not an Attitude to Learning grade.");
+    if (scaleLines.length) L.push(`${scaleLines.join('. ')}.`);
+    L.push('</how_to_read_the_grades>', '');
+  }
 
   L.push('<pupils>');
   for (const b of input.briefs) {
@@ -207,7 +236,11 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
       if (b.target.verdict)
         L.push(`My judgement on that target: ${VERDICT_WORDS[b.target.verdict]}.${b.target.note?.trim() ? ` ${m(b.target.note.trim())}` : ''}`);
     }
-    if (b.grid) L.push(`Grades in every subject this cycle, as ${b.grid.keys.join('/')} (1 is the best grade, 5 the weakest): ${m(b.grid.text)}`);
+    if (b.grid)
+      L.push(
+        `Grades in every subject this cycle, as ${b.grid.keys.join('/')} (${b.gcse ? 'Attainment is the current GCSE grade, 9 best; the others run from 1, the best, to 5' : '1 is the best grade, 5 the weakest'}): ${m(b.grid.text)}`,
+      );
+    if (b.minorGrid) L.push(`Supplementary subjects, to hardly mention: ${m(b.minorGrid)}`);
     if (b.headlines?.length) {
       L.push('Academic headlines I have picked from those grades:');
       for (const h of b.headlines) L.push(`- ${m(h)}`);
@@ -217,9 +250,15 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
       L.push(`Subject reports this cycle${!b.grid && b.others.some((o) => o.before) ? ' (grade changes are against each subject\'s last report)' : ''}:`);
       for (const o of b.others) {
         const og = b.grid ? '' : describeGrades(o.grades, o.before, input.scales);
-        L.push(`- ${o.subject || 'Subject'}${og ? ` [${og}]` : ''}: ${m(o.text)}`);
+        L.push(`- ${o.subject || 'Subject'}${o.minor ? ' (supplementary; hardly mention)' : ''}${og ? ` [${og}]` : ''}: ${m(o.text)}`);
       }
     }
+    for (const sib of b.siblings ?? []) {
+      const t = masker.token(sib.pupil.id);
+      L.push(`Sibling: {{${t}}}${sib.inBatch ? ', also in this batch' : ''}. This report must read very differently from any report on {{${t}}}.`);
+      for (const x of sib.reports) L.push(`My ${KIND_LABEL[x.kind]} report on {{${t}}} this cycle, not to be echoed in any way: ${masker.mask(x.text, sib.pupil)}`);
+    }
+    if (b.shape) L.push(`Shape for this report: ${b.shape}`);
     if (b.current?.trim()) L.push(`My current draft: ${m(b.current)}`);
     L.push('</pupil>');
   }
@@ -238,6 +277,64 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
     'No introduction, no commentary and no sign-off around the reports.',
   );
 
+  return { prompt: L.join('\n'), masker };
+}
+
+export interface FixInput {
+  kind: Kind;
+  cycleName: string;
+  limit: Limit;
+  voice: Voice;
+  items: { pupil: Pupil; text: string; notes: Note[]; grades?: string }[];
+  everyone: Pupil[];
+  hideWords: string;
+}
+
+/**
+ * A short prompt to bring finished drafts into the length band without rewriting them: keep the teacher's
+ * wording and structure, add substance from the notes where a report is short, cut the least important words
+ * where it is long.
+ */
+export function buildFixPrompt(input: FixInput): { prompt: string; masker: Masker } {
+  const masker = makeMasker(input.items.map((i) => i.pupil), input.everyone, input.hideWords);
+  const r = rule(input.limit);
+  const b = band(r);
+  const lo = Math.max(b.lo, Math.round(r.hard * 0.92));
+  const hi = Math.max(lo, Math.round(r.hard * 0.98));
+  const unit = r.unit === 'chars' ? `characters${r.spaces ? ' including spaces' : ', not counting spaces'}` : 'words';
+  const count = (t: string) => (r.unit === 'words' ? (t.trim().match(/\S+/g) ?? []).length : r.spaces ? t.trim().length : t.replace(/\s/g, '').length);
+  const tells = AI_TELLS.map(([, label]) => label).filter((l) => !l.includes('…') && !l.includes('('));
+  const L: string[] = [
+    `I am a teacher at a British independent school, finishing my ${input.cycleName} ${KIND_LABEL[input.kind]} reports. Each report below is mine and nearly done, but outside the length it must be: between ${lo} and ${hi} ${unit} (within 10% of the school's limit of ${r.hard}, which is an absolute ceiling).`,
+    '',
+    'Bring each one into that range while changing as little as possible. Keep my wording, my order, my sentence rhythm and my voice. Where a report is short, add substance from my notes on that pupil (a specific moment, what lies behind a grade), never generalities or padding. Where it is long, cut the least important words; never cut the target or next step.',
+    `Write as I do: British spelling, ${input.voice.contractions ? 'contractions where natural' : 'no contractions'}, no long dashes, and none of these words: ${tells.join(', ')}.`,
+    '',
+    "Pupils' names are placeholders such as {{P01}}; keep them exactly as given.",
+    '',
+    '<reports>',
+  ];
+  for (const it of input.items) {
+    const m = (t: string) => masker.mask(t, it.pupil);
+    const n = count(it.text);
+    L.push(`<pupil id="${masker.token(it.pupil.id)}" pronouns="${pronouns(it.pupil.gender)}" now="${n} ${r.unit === 'chars' ? 'characters' : 'words'}" needs="${n < lo ? `about ${lo - n + Math.round((hi - lo) / 2)} more` : `about ${n - hi + Math.round((hi - lo) / 2)} fewer`}">`);
+    if (it.grades) L.push(`Grades: ${it.grades}`);
+    if (it.notes.length) {
+      L.push('My notes this term:');
+      for (const note of it.notes) L.push(`- ${m(note.text)}`);
+    }
+    L.push('<report>', m(it.text), '</report>', '</pupil>');
+  }
+  L.push(
+    '</reports>',
+    '',
+    'Reply with each report in full, in the order given, each preceded by a line containing just its marker, like this:',
+    '',
+    '=== P01 ===',
+    r.paragraphs ? 'The report text, with a blank line between paragraphs.' : 'The report text as a single paragraph.',
+    '',
+    'No introduction, no commentary and no sign-off around the reports.',
+  );
   return { prompt: L.join('\n'), masker };
 }
 
@@ -277,4 +374,12 @@ export function parseReply(reply: string, masker: Masker, batch: Pupil[], paragr
     if (text) out.push({ pupilId: p.id, text: masker.restore(text), query: masker.restore(query) });
   });
   return out;
+}
+
+/** The grades in a grid line ("Art 2/3/3/3; Biology 2/3/2/4"), as one record per subject, for the descriptor legend. */
+function gridGrades(grid: { keys: string[]; text: string }): Record<string, string>[] {
+  return grid.text.split('; ').map((part) => {
+    const vals = part.slice(part.lastIndexOf(' ') + 1).split('/');
+    return Object.fromEntries(grid.keys.map((k, i) => [k, vals[i] && vals[i] !== '-' ? vals[i] : '']));
+  });
 }

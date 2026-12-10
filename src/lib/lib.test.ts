@@ -84,7 +84,7 @@ describe('checks', () => {
     for (const id of ['name', 'noname', 'pronoun', 'placeholder', 'length', 'tells', 'target']) expect(got).toContain(id);
   });
   it('passes a clean report', () => {
-    expect(ids('Barney plans well now. He should read more.', { ...ctx, limit: { unit: 'words', max: 10 } })).toEqual([]);
+    expect(ids('Barney plans well now. He should read far more.', { ...ctx, limit: { unit: 'words', max: 10 } })).toEqual([]);
   });
   it('spots phrases shared across the set', () => {
     const others = [{ name: 'Ottilie', text: 'Ottilie has worked with real purpose throughout this long term.' }];

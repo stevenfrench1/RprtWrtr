@@ -61,7 +61,20 @@ export function ImportPage() {
     }
     if (!s.rows.length) return setError(`${s.name} has headings but no rows, and does not look like an upload template.`);
     const label = { reports: 'reports', grades: 'grades for reports', roster: 'a class list', unknown: '' }[c.kind];
-    open(s, m, c.kind === 'roster' || c.kind === 'unknown' ? 'roster' : 'reports', label ? `This looks like ${label}: ${c.why}.` : `Could not tell what this is (${c.why}); match the columns below.`, !!saved);
+    // A whole-school grade export (one row per pupil per subject) is colleagues' grades: they build each pupil's
+    // academic picture for tutor and houseparent reports.
+    const subjectCol = s.headers.findIndex((h) => m[h] === 'subject');
+    const subjects = subjectCol < 0 ? 0 : new Set(s.rows.map((r) => (r[subjectCol] ?? '').trim().toLowerCase()).filter(Boolean)).size;
+    const school = c.kind === 'grades' && subjects > 1;
+    if (school) {
+      setKind('subject');
+      setMine('none');
+    }
+    open(s, m, c.kind === 'roster' || c.kind === 'unknown' ? 'roster' : 'reports',
+      school
+        ? `This looks like a grade export across ${subjects} subjects: ${c.why}. They are filed as colleagues' grades, which build each pupil's academic picture for tutor and houseparent reports.`
+        : label ? `This looks like ${label}: ${c.why}.` : `Could not tell what this is (${c.why}); match the columns below.`,
+      !!saved);
   };
   const [shot, setShot] = useState<{ url: string; rows: ReadRow[] } | null>(null);
   const [reading, setReading] = useState<number | null>(null);

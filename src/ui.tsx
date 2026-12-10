@@ -58,6 +58,8 @@ const PATHS: Record<string, string> = {
   arrow: 'M5 12h14m0 0-5-5m5 5-5 5',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
   chart: 'M3 21h18M7 17v-5M12 17V7M17 17v-8',
+  info: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M12 16v-4M12 8h.01',
+  external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
 };
 
 export function Icon({ name, size = 16 }: { name: string; size?: number }) {
@@ -68,7 +70,7 @@ export function Icon({ name, size = 16 }: { name: string; size?: number }) {
   );
 }
 
-export function Dialog(props: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; narrow?: boolean; head?: ReactNode }) {
+export function Dialog(props: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; narrow?: boolean; wide?: boolean; head?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -81,7 +83,7 @@ export function Dialog(props: { title: string; onClose: () => void; children: Re
   });
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}>
-      <div ref={ref} className={`dialog ${props.narrow ? 'narrow' : ''}`} role="dialog" aria-label={props.title}>
+      <div ref={ref} className={`dialog ${props.narrow ? 'narrow' : ''} ${props.wide ? 'wide' : ''}`} role="dialog" aria-label={props.title}>
         <header>
           <h2>{props.title}</h2>
           {props.head}

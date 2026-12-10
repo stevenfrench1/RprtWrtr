@@ -3,6 +3,7 @@ import { db, uid } from '../db';
 import { fullName, KIND_LABEL, type Kind, type Pupil } from '../types';
 import { assumeIfUnset, pronounState } from '../lib/names';
 import { targetOf } from '../lib/progress';
+import { setSiblings, siblingsOf, suggestions, suggestionsFor } from '../lib/siblings';
 import { byName, Commit, Dialog, Field, Icon, Seg, useData } from '../ui';
 import { FollowedUp, GradeHistory, WithTarget } from './History';
 import { AcademicPicture, GradePaste } from './Grades';
@@ -18,6 +19,8 @@ export function PupilsPage() {
     .filter((p) => words.every((w) => `${fullName(p)} ${p.forename} ${p.form} ${p.house} ${p.year}`.toLowerCase().includes(w)))
     .sort(byName);
   const [reviewing, setReviewing] = useState(false);
+  const [sibs, setSibs] = useState(false);
+  const pairs = suggestions(d.pupils);
   const unset = d.pupils.filter((p) => pronounState(p) === 'unset').length;
   const assumed = d.pupils.filter((p) => pronounState(p) === 'assumed').length;
   const addPupil = async () => {
@@ -56,6 +59,16 @@ export function PupilsPage() {
         </div>
       )}
 
+      {tab === 'pupils' && pairs.length > 0 && (
+        <div className="callout warn spread" style={{ marginBottom: 14 }}>
+          <span>
+            <b>{pairs.length} possible sibling pair{pairs.length === 1 ? '' : 's'} to confirm</b> (pupils sharing a surname).
+            Siblings' reports are drafted to differ in syntax, style, structure and focus, and checked against each other.
+          </span>
+          <button className="btn sm" onClick={() => setSibs(true)}>Check siblings</button>
+        </div>
+      )}
+
       {tab === 'pupils' &&
         (list.length ? (
           <div className="tablewrap">
@@ -64,7 +77,10 @@ export function PupilsPage() {
               <tbody>
                 {list.map((p) => (
                   <tr key={p.id} className="click" onClick={() => setOpen(p.id)}>
-                    <td><b style={{ fontWeight: 600 }}>{p.surname}</b>, {p.forename}{p.preferred && p.preferred !== p.forename ? ` (${p.preferred})` : ''}</td>
+                    <td>
+                      <b style={{ fontWeight: 600 }}>{p.surname}</b>, {p.forename}{p.preferred && p.preferred !== p.forename ? ` (${p.preferred})` : ''}
+                      {siblingsOf(p, d.pupils).length > 0 && <span className="pill" style={{ marginLeft: 6 }} title={`Sibling of ${siblingsOf(p, d.pupils).map(fullName).join(', ')}`}>sibling</span>}
+                    </td>
                     <td>{p.year}</td><td>{p.form}</td><td>{p.house}</td>
                     <td onClick={(e) => e.stopPropagation()}><PronounControl pupil={p} /></td>
                     <td className="muted small">{d.groups.filter((g) => g.pupilIds.includes(p.id)).map((g) => g.name).join(', ')}</td>
@@ -110,7 +126,78 @@ export function PupilsPage() {
         ))}
 
       {reviewing && <PronounReview onClose={() => setReviewing(false)} />}
+      {sibs && <SiblingReview onClose={() => setSibs(false)} />}
       {open && d.pupilMap.get(open) && <Profile pupil={d.pupilMap.get(open)!} onClose={() => setOpen('')} />}
+    </div>
+  );
+}
+
+const where = (p: Pupil) => [p.year && (/^\d+$/.test(p.year.trim()) ? `Year ${p.year.trim()}` : p.year), p.form, p.house].filter(Boolean).join(', ');
+
+/** Pupils who share a surname, one pair at a time: the teacher says whether they are siblings. */
+function SiblingReview({ onClose }: { onClose: () => void }) {
+  const d = useData();
+  const pairs = suggestions(d.pupils);
+  const confirmed = d.pupils.filter((p) => siblingsOf(p, d.pupils).length).length;
+  return (
+    <Dialog title="Possible siblings" narrow onClose={onClose} footer={<><span className="muted small">{confirmed ? `${confirmed} pupils have a confirmed sibling` : ''}</span><button className="btn primary" onClick={onClose}>Done</button></>}>
+      <p className="muted small">
+        Pupils who share a surname. Confirm the real brothers and sisters: their reports this cycle, of every kind, are drafted in different shapes and checked so no two read alike.
+      </p>
+      {pairs.length ? (
+        <div className="stack" style={{ gap: 8 }}>
+          {pairs.map(([a, b]) => (
+            <div key={`${a.id}-${b.id}`} className="spread" style={{ borderBottom: '1px solid #efece6', paddingBottom: 8 }}>
+              <span>
+                <b style={{ fontWeight: 600 }}>{fullName(a)}</b> <span className="muted small">{where(a)}</span>
+                <br />
+                <b style={{ fontWeight: 600 }}>{fullName(b)}</b> <span className="muted small">{where(b)}</span>
+              </span>
+              <span className="row" style={{ flexWrap: 'nowrap' }}>
+                <button className="btn sm" onClick={() => setSiblings(a, b, true)}>Siblings</button>
+                <button className="btn ghost sm" onClick={() => setSiblings(a, b, false)}>Not siblings</button>
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="callout ok">All done: every shared surname has been confirmed or ruled out.</div>
+      )}
+    </Dialog>
+  );
+}
+
+/** Confirmed siblings on a pupil's record, with any unconfirmed suggestions and a way to link one by hand. */
+function Siblings({ pupil: p }: { pupil: Pupil }) {
+  const d = useData();
+  const [adding, setAdding] = useState('');
+  const sibs = siblingsOf(p, d.pupils);
+  const maybe = suggestionsFor(p, d.pupils);
+  const others = d.pupils.filter((q) => q.id !== p.id && !sibs.includes(q)).sort(byName);
+  return (
+    <div>
+      <h3 style={{ marginBottom: 6 }}>Siblings</h3>
+      <div className="row">
+        {sibs.map((q) => (
+          <span key={q.id} className="pill ok">
+            {fullName(q)}
+            <button className="linkish" title="Not siblings" aria-label={`${fullName(q)} is not a sibling`} onClick={() => setSiblings(p, q, false)}>×</button>
+          </span>
+        ))}
+        {maybe.map((q) => (
+          <span key={q.id} className="pill warn">
+            {fullName(q)}?
+            <button className="linkish" onClick={() => setSiblings(p, q, true)}>Yes</button>
+            <button className="linkish" onClick={() => setSiblings(p, q, false)}>No</button>
+          </span>
+        ))}
+        {!sibs.length && !maybe.length && <span className="muted small">None recorded.</span>}
+        <select aria-label="Add a sibling" value={adding} style={{ maxWidth: 220 }}
+          onChange={async (e) => { const q = d.pupilMap.get(e.target.value); if (q) await setSiblings(p, q, true); setAdding(''); }}>
+          <option value="">Add a sibling…</option>
+          {others.map((q) => <option key={q.id} value={q.id}>{fullName(q)}</option>)}
+        </select>
+      </div>
     </div>
   );
 }
@@ -164,6 +251,7 @@ function Profile({ pupil: p, onClose }: { pupil: Pupil; onClose: () => void }) {
           {!d.groups.length && <span className="muted small">No sets yet.</span>}
         </div>
       </div>
+      <Siblings pupil={p} />
       {d.current && <AcademicPicture pupil={p} cycle={d.current} onPaste={() => setPasting(true)} open />}
       {pasting && d.current && <GradePaste pupil={p} cycle={d.current} onClose={() => setPasting(false)} />}
       <div>

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { andList, cycleFiles, fileLabel } from '../lib/templates';
 import type { Sel } from '../App';
 import { closeSummary, lastClosed, nextTerm, termNotes } from '../lib/close';
+import { nextStep, roundSteps, type RoundStep } from '../lib/thisRound';
 import { loadDemo } from '../lib/demo';
 import { cycleEnd, KIND_LABEL, KINDS, rules, ruleSummary, type Cycle } from '../types';
 import { Icon, useData } from '../ui';
@@ -35,9 +36,21 @@ export function Home({ setSel }: { setSel: (s: Sel) => void }) {
       : [d.pupils.length > 0, 'Import your class lists', 'Download your sets from iSAMS as CSV or Excel and drop the file in.', 'import'],
     [mineFinal >= 5, 'Drop in reports you have written before', 'Word, PDF or text files, any layout. The app reads your style from them and writes every draft that way; nothing to fill in.', 'voice'],
     [voiceSet, 'Describe your voice', 'Five minutes on how you open, how you close and what you would never write.', 'voice'],
-    [d.cycles.length > 0, 'Start this report cycle', 'Choose which English Teacher, Tutor and Houseparent reports you are writing, and set the minimum, maximum and hard maximum for each from a template.', '@cycle'],
+    [d.cycles.length > 0, 'Start this report cycle', 'Choose which English Teacher, Tutor and Houseparent reports you are writing, and set the hard limit for each from a template; every report runs to within 10% of it.', '@cycle'],
   ];
   const todo = steps.filter((s) => !s[0]);
+  const round = useMemo(
+    () => (c && !c.closed && d.groups.length ? roundSteps({ cycle: c, cycles: d.cycles, groups: d.groups, pupils: d.pupils, reports: d.reports, notes: d.notes, templates: d.templates }) : []),
+    [c, d.cycles, d.groups, d.pupils, d.reports, d.notes, d.templates],
+  );
+  const next = nextStep(round);
+  const follow = (s: RoundStep) => {
+    if (s.route === 'write' && s.groupId && c) {
+      const g = d.groups.find((x) => x.id === s.groupId);
+      if (g) setSel({ cycleId: c.id, groupId: g.id, pupilId: '', kind: g.kind });
+    }
+    d.go(s.route);
+  };
 
   return (
     <div className="page">
@@ -78,6 +91,27 @@ export function Home({ setSel }: { setSel: (s: Sel) => void }) {
             <button className="btn primary sm" onClick={() => setDialog({ next: true })}><Icon name="plus" size={13} /> Start the next cycle</button>
             <button className="btn sm" onClick={() => confirmReopen(archived, d.cycles, d.toast)}>Reopen {archived.name}</button>
           </div>
+        </div>
+      )}
+
+      {round.length > 0 && (
+        <div className="card stack round" style={{ marginBottom: 22 }}>
+          <div className="spread">
+            <h2>This round</h2>
+            <span className="muted small">{next ? <>Next: <b>{next.action.toLowerCase()}</b></> : 'Everything done'}</span>
+          </div>
+          <ol className="roundsteps">
+            {round.map((s) => (
+              <li key={s.id} className={s.done ? 'done' : s === next ? 'next' : ''}>
+                <span className="tick">{s.done ? <Icon name="check" size={12} /> : null}</span>
+                <div className="grow">
+                  <b>{s.title}</b>{s.optional && <span className="muted small"> (optional)</span>}
+                  <div className="muted small">{s.detail}</div>
+                </div>
+                {!s.done && <button className={`btn sm ${s === next ? 'primary' : 'ghost'}`} onClick={() => follow(s)}>{s.action}</button>}
+              </li>
+            ))}
+          </ol>
         </div>
       )}
 
