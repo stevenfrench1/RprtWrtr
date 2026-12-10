@@ -40,7 +40,7 @@ npm install
 npm run dev
 ```
 
-`npm run build` produces a static site in `dist/` that can be opened from any static host. `npm test` runs the unit tests for the pseudonymiser, checks, prompt parser, iSAMS file handling, backup encryption and progress tracking (subject matching, grade direction, targets and what reaches the prompt).
+`npm run build` produces a static site in `dist/` that can be opened from any static host. The live copy at rprtwrtr.netlify.app is linked to this repository: every push to `main` is built and published automatically, usually within a minute. `npm test` runs the unit tests for the pseudonymiser, checks, prompt parser, iSAMS file handling, backup encryption and progress tracking (subject matching, grade direction, targets and what reaches the prompt).
 
 ## Decisions recorded at intake (8 December 2026)
 
