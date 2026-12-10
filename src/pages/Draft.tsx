@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { db } from '../db';
-import { promptFor } from '../lib/brief';
+import { notesFor, promptFor } from '../lib/brief';
 import { parseReply, type Parsed } from '../lib/prompt';
-import { fullName, type Cycle, type Group, type Report } from '../types';
+import { fullName, knownAs, rule, ruleSummary, type Cycle, type Group, type Pupil, type Report } from '../types';
 import { copyText, Dialog, Field, Icon, useData } from '../ui';
 
 /**
@@ -20,6 +20,7 @@ export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report
   const [reply, setReply] = useState('');
   const [copied, setCopied] = useState(false);
   const per = single ? 1 : d.settings.perPrompt;
+  const setup = rule(cycle.limits[group.kind]);
 
   const batch = candidates.filter((r) => picked.has(r.id));
   const chunks = useMemo(() => {
@@ -34,11 +35,41 @@ export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report
   );
   const leaks = built?.masker.leaks() ?? [];
   const parsed: Parsed[] = useMemo(
-    () => (built && reply.trim() ? parseReply(reply, built.masker, now.map((r) => d.pupilMap.get(r.pupilId)!)) : []),
+    () => (built && reply.trim() ? parseReply(reply, built.masker, now.map((x) => d.pupilMap.get(x.pupilId)!), setup.paragraphs) : []),
     [reply, built], // eslint-disable-line
   );
   const missing = now.filter((r) => !parsed.some((p) => p.pupilId === r.pupilId));
-  const thin = now.filter((r) => !d.notes.some((n) => n.pupilId === r.pupilId)).length;
+  const nameOf = (r: Report) => fullName(d.pupilMap.get(r.pupilId)!);
+  // Pupils going into this prompt with no notes, and notes typed against another record of the same name
+  // (a pupil imported twice), which would otherwise never reach this pupil's report.
+  const noNotes = now.filter((r) => !notesFor(d, r, cycle).length);
+  const noNotesLine =
+    now.length === 1
+      ? 'There are no notes on this pupil in this prompt.'
+      : noNotes.length === now.length
+        ? `None of these ${now.length} pupils has any notes in this prompt.`
+        : `${noNotes.length} of these ${now.length} pupils ${noNotes.length === 1 ? 'has' : 'have'} no notes in this prompt: ${noNotes.map(nameOf).join(', ')}.`;
+  const strays = useMemo(() => {
+    const reported = new Set(d.reports.filter((x) => x.cycleId === cycle.id).map((x) => x.pupilId));
+    const same = (a: Pupil, b: Pupil) =>
+      a.surname.trim().toLowerCase() === b.surname.trim().toLowerCase() &&
+      [a.forename, knownAs(a)].some((x) => x && [b.forename, knownAs(b)].some((y) => y && x.trim().toLowerCase() === y.trim().toLowerCase()));
+    return now.flatMap((r) => {
+      const p = d.pupilMap.get(r.pupilId)!;
+      const notes = d.notes.filter((n) => {
+        const q = d.pupilMap.get(n.pupilId);
+        return q && q.id !== p.id && !reported.has(q.id) && same(p, q);
+      });
+      return notes.length ? [{ r, notes }] : [];
+    });
+  }, [now, d.notes, d.reports, d.pupils]); // eslint-disable-line
+  const adopt = async () => {
+    await db.transaction('rw', db.notes, async () => {
+      for (const s of strays) for (const n of s.notes) await db.notes.update(n.id, { pupilId: s.r.pupilId });
+    });
+    const k = strays.reduce((a, s) => a + s.notes.length, 0);
+    d.toast(`${k} note${k === 1 ? '' : 's'} moved to ${strays.length === 1 ? nameOf(strays[0].r) : `${strays.length} pupils`} and added to this prompt`);
+  };
 
   const apply = async () => {
     const stamp = Date.now();
@@ -113,6 +144,9 @@ export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report
               </div>
             </div>
           )}
+          <p className="muted small">
+            This cycle's settings go into the prompt: {ruleSummary(setup)}, {setup.paragraphs ? 'paragraphs allowed' : 'one paragraph'}, {setup.target === 'off' ? 'no target' : setup.target === 'required' ? 'a target required' : 'a target asked for'}{setup.guidance.trim() ? ', and your guidance for this round' : ''}.
+          </p>
           <Field label={single ? 'What should change?' : 'Anything particular for this batch?'} hint="(optional)">
             <input type="text" value={instruction} onChange={(e) => setInstruction(e.target.value)}
               placeholder={single ? 'e.g. Shorter; say less about the test and more about the debate' : 'e.g. This set had a difficult term after the trip was cancelled'} />
@@ -126,9 +160,17 @@ export function DraftDialog(props: { cycle: Cycle; group: Group; reports: Report
               <b>No pupil names in this prompt.</b> Names, teacher names and email addresses have been replaced with placeholders; the key stays on this device.
             </div>
           )}
-          {thin > 0 && !single && (
+          {strays.length > 0 && (
+            <div className="callout warn spread">
+              <span>
+                Notes on {strays.map((s) => nameOf(s.r)).join(', ')} are filed under another pupil record with the same name, so they are not in this prompt.
+              </span>
+              <button className="btn sm" onClick={adopt}>Move them here</button>
+            </div>
+          )}
+          {noNotes.length > 0 && (
             <div className="callout warn">
-              {thin} of these pupils {thin === 1 ? 'has' : 'have'} no notes this term. Their drafts will be shorter and will come back with a question for you; a quick note each first gives much better results.
+              {noNotesLine} Without notes a draft is shorter and comes back with a question for you; a quick note on each pupil first gives much better results.
             </div>
           )}
           <Field label="Prompt" hint="This is exactly what you will paste; read it if you wish.">

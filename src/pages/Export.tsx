@@ -3,15 +3,18 @@ import { db, saveSettings } from '../db';
 import { buildExport, downloadCsv, downloadXlsx } from '../lib/isams';
 import { fullName, type ExportCfg } from '../types';
 import { byName, Commit, copyText, Field, Icon, Seg, useData } from '../ui';
+import { TemplateFiles } from './Template';
 
 export function ExportPage() {
   const d = useData();
-  const [mode, setMode] = useState<'file' | 'copy'>('file');
+  const [mode, setMode] = useState<'isams' | 'file' | 'copy'>(d.templates.length ? 'isams' : 'file');
   const [cycleId, setCycleId] = useState(d.current?.id ?? '');
   const [groupId, setGroupId] = useState('');
   const cfg = d.settings.exportCfg;
   const set = (patch: Partial<ExportCfg>) => saveSettings({ exportCfg: { ...cfg, ...patch } });
   const cycle = d.cycleMap.get(cycleId) ?? d.current;
+  const templates = d.templates.filter((t) => t.cycleId === cycle?.id);
+  const elsewhere = d.templates.filter((t) => t.cycleId !== cycle?.id && d.cycleMap.has(t.cycleId));
 
   const reports = useMemo(
     () => d.reports.filter((r) => r.mine && r.cycleId === cycle?.id && r.groupId && (!groupId || r.groupId === groupId) && d.groupMap.has(r.groupId)),
@@ -33,25 +36,42 @@ export function ExportPage() {
     <div className="page">
       <header>
         <h1>Export to iSAMS</h1>
-        <p>Two routes back into iSAMS: a file keyed on School ID for the report import, or a copy-through list for pasting each comment into the iSAMS report editor.</p>
+        <p>Three routes back into iSAMS: the report template you downloaded from iSAMS, filled in for upload; a file keyed on School ID for the report import; or a copy-through list for pasting each comment into the iSAMS report editor.</p>
       </header>
 
       <div className="row" style={{ marginBottom: 14 }}>
-        <Seg value={mode} onChange={setMode} options={[['file', 'File for upload'], ['copy', 'Copy one by one']]} />
+        <Seg value={mode} onChange={setMode} options={[['isams', 'iSAMS template'], ['file', 'Other file'], ['copy', 'Copy one by one']]} />
         <select value={cycle.id} onChange={(e) => setCycleId(e.target.value)}>
           {d.cycles.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
-        <select value={groupId} onChange={(e) => setGroupId(e.target.value)}>
-          <option value="">All my sets</option>
-          {d.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-        </select>
-        <label className="check small"><input type="checkbox" checked={cfg.finalOnly} onChange={(e) => set({ finalOnly: e.target.checked })} /> Final reports only</label>
+        {mode !== 'isams' && (
+          <>
+            <select value={groupId} onChange={(e) => setGroupId(e.target.value)}>
+              <option value="">All my sets</option>
+              {d.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+            </select>
+            <label className="check small"><input type="checkbox" checked={cfg.finalOnly} onChange={(e) => set({ finalOnly: e.target.checked })} /> Final reports only</label>
+          </>
+        )}
       </div>
 
-      {notFinal > 0 && <div className="callout warn" style={{ marginBottom: 12 }}>{notFinal} report{notFinal === 1 ? ' is' : 's are'} not yet marked final{cfg.finalOnly ? ' and will be left out' : ''}.</div>}
+      {notFinal > 0 && mode !== 'isams' && <div className="callout warn" style={{ marginBottom: 12 }}>{notFinal} report{notFinal === 1 ? ' is' : 's are'} not yet marked final{cfg.finalOnly ? ' and will be left out' : ''}.</div>}
       {noId > 0 && mode === 'file' && <div className="callout error" style={{ marginBottom: 12 }}>{noId} pupil{noId === 1 ? ' has' : 's have'} no School ID, so iSAMS cannot match those rows. Re-import the class list with the School ID column, or add the IDs under Pupils.</div>}
 
-      {mode === 'file' ? (
+      {mode === 'isams' ? (
+        <div className="stack">
+          {templates.length > 0 && <TemplateFiles cycle={cycle} templates={templates} />}
+          {!templates.length && (
+            <div className="empty card">
+              <h2>No iSAMS template for {cycle.name}</h2>
+              <p>Download the report template for this cycle from iSAMS and drop it anywhere in the app. The app saves its pupils and, when your reports are final, fills in that same file for you to upload.</p>
+              {elsewhere.length > 0 && (
+                <p className="small">Templates are saved for {[...new Set(elsewhere.map((t) => d.cycleMap.get(t.cycleId)!.name))].join(', ')}; choose that cycle above.</p>
+              )}
+            </div>
+          )}
+        </div>
+      ) : mode === 'file' ? (
         <div className="stack">
           {cfg.template ? (
             <div className="card stack">

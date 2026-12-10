@@ -1,4 +1,4 @@
-import { knownAs, type Kind, type Limit, type Pupil } from '../types';
+import { gradeList, knownAs, rule, type Kind, type Limit, type Pupil, type Report } from '../types';
 import { pronounState } from './names';
 
 export interface Issue {
@@ -51,9 +51,22 @@ export const splitSentences = (text: string): string[] =>
 
 export const wordCount = (text: string) => (text.trim().match(/\S+/g) ?? []).length;
 
+/** Length as the cycle counts it: words, or characters with or without spaces. */
+export const countLength = (text: string, limit: Limit) => {
+  const r = rule(limit);
+  return r.unit === 'words' ? wordCount(text) : r.spaces ? text.length : text.replace(/\s/g, '').length;
+};
+
+export type LengthState = 'empty' | 'short' | 'ok' | 'long' | 'over';
+
 export function measure(text: string, limit: Limit) {
-  const n = limit.unit === 'chars' ? text.length : wordCount(text);
-  return { n, max: limit.max, over: n > limit.max, unit: limit.unit === 'chars' ? 'characters' : 'words' };
+  const r = rule(limit);
+  const n = countLength(text, r);
+  const state: LengthState = !n ? 'empty' : n > r.hard ? 'over' : n > r.max ? 'long' : n < r.min ? 'short' : 'ok';
+  return {
+    n, min: r.min, max: r.max, hard: r.hard, state, over: n > r.hard,
+    unit: r.unit === 'chars' ? (r.spaces ? 'characters' : 'characters, not counting spaces') : 'words',
+  };
 }
 
 const norm = (s: string) =>
@@ -108,8 +121,11 @@ export interface CheckCtx {
   roster: Pupil[]; // everyone whose name could be confused with this pupil's
   limit: Limit;
   kind: Kind;
+  grades?: Record<string, string>; // this report's grades, checked against the cycle's grade headings
   others: { name: string; text: string }[]; // other reports in the same set this cycle
   previous?: string; // this pupil's last report of the same kind and subject
+  /** The target that report set, when no verdict on it has been recorded yet. */
+  unreviewedTarget?: string;
   banned?: string;
 }
 
@@ -156,10 +172,21 @@ export function runChecks(text: string, ctx: CheckCtx): Issue[] {
   const left = t.match(/\{\{?[^}]*\}?\}|\[\[[^\]]*\]\]|\b[PQ]\d{2}\b|\[(redacted|a teacher|email)\]|\bQUERY:|\bXX+\b|\bTBC\b/);
   if (left) add('placeholder', 'error', 'Unfinished placeholder left in the text', left[0]);
 
-  // Length
-  const m = measure(t, ctx.limit);
-  if (m.over) add('length', 'error', `Over the limit: ${m.n} of ${m.max} ${m.unit}`);
-  else if (m.n < m.max * 0.4) add('short', 'info', `Short for this cycle: ${m.n} of ${m.max} ${m.unit}`);
+  // Length, against the cycle's minimum, maximum and hard maximum
+  const r = rule(ctx.limit);
+  const m = measure(t, r);
+  if (m.state === 'over') add('length', 'error', `Over the hard limit: ${m.n} of ${m.hard} ${m.unit}; iSAMS would not take it`);
+  else if (m.state === 'long') add('long', 'warn', `Over the maximum: ${m.n} of ${m.max} ${m.unit} (hard limit ${m.hard})`);
+  else if (m.state === 'short')
+    r.hardMin
+      ? add('length', 'error', `Under the minimum iSAMS accepts: ${m.n} of at least ${m.min} ${m.unit}`)
+      : add('short', 'warn', `Under the minimum: ${m.n} of at least ${m.min} ${m.unit}`);
+  else if (!m.min && m.n < m.max * 0.4) add('short', 'info', `Short for this cycle: ${m.n} of ${m.max} ${m.unit}`);
+  if (!r.paragraphs && /\n/.test(t)) add('paras', 'warn', 'Has a line break; this cycle asks for a single paragraph');
+
+  // Grades the cycle expects on every report of this type
+  const blank = gradeList(r).filter((g) => !(ctx.grades?.[g] ?? '').trim());
+  if (blank.length) add('grades', 'warn', `Grade${blank.length > 1 ? 's' : ''} not filled in: ${blank.join(', ')}`);
 
   // Machine-sounding wording
   const tells = AI_TELLS.filter(([re]) => re.test(t)).map(([, label]) => label);
@@ -179,8 +206,11 @@ export function runChecks(text: string, ctx: CheckCtx): Issue[] {
   if (sents.length >= 4 && pron / sents.length > 0.7)
     add('openers', 'info', 'Most sentences open with the name or he/she; vary one or two');
 
-  // Target
-  if (!TARGET_RE.test(t)) add('target', 'warn', 'No clear target or next step');
+  // Target, as strictly as the cycle asks
+  if (r.target !== 'off' && !TARGET_RE.test(t))
+    add('target', r.target === 'required' ? 'error' : 'warn', r.target === 'required' ? 'No target or next step; this cycle requires one' : 'No clear target or next step');
+  if (ctx.unreviewedTarget?.trim())
+    add('followup', 'info', "Last time's target has no verdict yet; mark it above the notes so drafts follow it up", `“${ctx.unreviewedTarget.trim()}”`);
 
   // Repetition across the set and against last time
   const names = ctx.roster.flatMap((p) => [p.forename, p.preferred, p.surname]).filter(Boolean);
@@ -210,3 +240,13 @@ export function runChecks(text: string, ctx: CheckCtx): Issue[] {
 
 export const worst = (issues: Issue[]) =>
   issues.some((i) => i.level === 'error') ? 'error' : issues.some((i) => i.level === 'warn') ? 'warn' : '';
+
+/**
+ * Drafts that can be marked final together: they have text and no red checks, the same rule
+ * as marking one final by hand. Drafts with red checks are held back; finished and blank reports are left alone.
+ */
+export function finalisable<T extends { r: Pick<Report, 'id' | 'status' | 'text'> }>(rows: T[], issues: Map<string, Issue[]>) {
+  const drafts = rows.filter((x) => x.r.status === 'draft' && x.r.text.trim());
+  const red = (x: T) => (issues.get(x.r.id) ?? []).some((i) => i.level === 'error');
+  return { ready: drafts.filter((x) => !red(x)), held: drafts.filter(red) };
+}

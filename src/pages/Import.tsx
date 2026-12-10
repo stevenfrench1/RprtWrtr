@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { db, newCycle, saveSettings } from '../db';
+import { db, importedCycle, saveSettings } from '../db';
 import { importReports, importRoster } from '../lib/importer';
 import { autoMap, classify, parseFile, parseText, signature, TARGET_LABEL, toRows, type Sheet, type Target } from '../lib/isams';
 import { isDocument, readDocument, type Line } from '../lib/docs';
-import { tableSheet } from '../lib/segment';
+import { looksLikeGradeSheet } from '../lib/grades';
+import { looksLikeNotes, tableSheet } from '../lib/segment';
+import { tabbedLines } from '../lib/learn';
 import { imageFromClipboard, readImage, type ReadRow } from '../lib/ocr';
 import { KIND_LABEL, type Kind } from '../types';
 import { Field, Icon, Seg, useData } from '../ui';
+import { readTemplate, type ParsedTemplate } from '../lib/xlsxTemplate';
 import { DocumentReview } from './Document';
 import { ScreenshotReview } from './Screenshot';
+import { TemplateReview } from './Template';
 
 type What = 'roster' | 'reports';
 
@@ -23,6 +27,8 @@ export function ImportPage() {
   const [results, setResults] = useState<string[]>([]);
   const [failed, setFailed] = useState<string[]>([]);
   const setResult = (m: string) => m && setResults((r) => [...r, m]);
+  const [isams, setIsams] = useState<{ name: string; bytes: ArrayBuffer; parsed: ParsedTemplate } | null>(null);
+  const [written, setWritten] = useState<{ cycleId: string; groupId: string } | null>(null);
   const [verdict, setVerdict] = useState('');
   const [tpl, setTpl] = useState<Sheet | null>(null);
   const [kind, setKind] = useState<Kind>('subject');
@@ -96,7 +102,7 @@ export function ImportPage() {
   // Take files dropped anywhere in the app, one at a time, whenever this screen is free.
   const taking = useRef<File | null>(null);
   const [opening, setOpening] = useState(false);
-  const idle = !sheet && !shot && !tpl && !doc && reading === null && !opening;
+  const idle = !sheet && !shot && !tpl && !doc && !isams && reading === null && !opening;
   useEffect(() => {
     const f = d.incoming[0];
     if (!idle || !f || taking.current === f) return;
@@ -115,6 +121,16 @@ export function ImportPage() {
     if (!f) return;
     if (f.type.startsWith('image/')) return readShot(f);
     try {
+      // The report template iSAMS hands out is read whole, every sheet, and kept for filling in.
+      if (/\.(xlsx|xlsm)$/i.test(f.name)) {
+        const bytes = await f.arrayBuffer();
+        const parsed = readTemplate(new Uint8Array(bytes));
+        if (parsed) return setIsams({ name: f.name, bytes, parsed });
+      }
+      // Notes for this cycle, in Word, PDF or text: checked here, then filed on each pupil. The column matcher
+      // would take them for report comments, so they go to the document reader whatever their layout.
+      if (looksLikeNotes(f.name) && (isDocument(f.name) || /\.(txt|md)$/i.test(f.name)))
+        return setDoc({ name: f.name, lines: isDocument(f.name) ? await readDocument(f) : tabbedLines(await f.text()) });
       if (isDocument(f.name)) {
         const lines = await readDocument(f);
         const table = tableSheet(lines, f.name);
@@ -129,10 +145,14 @@ export function ImportPage() {
   const has = (t: Target) => Object.values(mapping).includes(t);
   const rows = useMemo(() => (sheet ? toRows(sheet, mapping) : []), [sheet, mapping]);
   const named = has('fullName') || (has('forename') && has('surname'));
+  // Pupils on rows without a set would arrive in no set, and there would be nothing to write against.
+  const noSet = rows.filter((r) => !r.set.trim()).length;
   const problems: string[] = [];
   if (sheet) {
     if (!named && !has('isamsId')) problems.push('Match a column to the pupil name (or forename and surname).');
     if (what === 'roster' && !has('set') && !defaultSet.trim()) problems.push('There is no set column, so give the set a name below.');
+    else if (what === 'roster' && noSet > 0 && !defaultSet.trim())
+      problems.push(`${noSet} row${noSet === 1 ? ' has' : 's have'} nothing in the set column, so give ${noSet === 1 ? 'it' : 'them'} a set name below.`);
     if (what === 'reports' && cycleChoice === '@new' && !newName.trim()) problems.push('Name the report cycle these belong to.');
     if (what === 'reports' && cycleChoice === '@column' && !has('cycle')) problems.push('Match a column to the report cycle, or choose a cycle below.');
     if (what === 'reports' && !has('comment') && !has('grade')) problems.push('Match at least a comment or a grade column.');
@@ -149,7 +169,7 @@ export function ImportPage() {
         let cycleId = cycleChoice;
         if (cycleChoice === '@column') cycleId = '';
         if (cycleChoice === '@new') {
-          const c = newCycle(newName.trim(), undefined, !d.cycles.length, d.settings.templates.find((t) => t.id === tplId)?.limits);
+          const c = importedCycle(newName.trim(), !d.cycles.length, d.settings.templates.find((t) => t.id === tplId)?.limits);
           await db.cycles.add(c);
           cycleId = c.id;
         }
@@ -174,6 +194,9 @@ export function ImportPage() {
       {results.length > 0 && (
         <div className="callout ok" style={{ marginBottom: 16 }}>
           {results.map((r, i) => <div key={i}><b>Done.</b> {r}</div>)}
+          {written ? (
+            <><a href="#" onClick={(e) => { e.preventDefault(); d.go(`write?cycle=${written.cycleId}&group=${written.groupId}`); }}>Write these reports</a> · <a href="#" onClick={(e) => { e.preventDefault(); d.go('export'); }}>Export to iSAMS</a> · </>
+          ) : null}
           <a href="#" onClick={(e) => { e.preventDefault(); d.go('pupils'); }}>See pupils and sets</a> · <a href="#" onClick={(e) => { e.preventDefault(); d.go('write'); }}>Go to writing</a>
         </div>
       )}
@@ -190,6 +213,9 @@ export function ImportPage() {
       ) : shot ? (
         <ScreenshotReview url={shot.url} rows={shot.rows} onCancel={() => setShot(null)}
           onDone={(msg) => { setShot(null); setResult(`Screenshot: ${msg}`); }} />
+      ) : isams ? (
+        <TemplateReview key={isams.name} name={isams.name} bytes={isams.bytes} parsed={isams.parsed} onCancel={() => setIsams(null)}
+          onDone={(msg, where) => { setIsams(null); setWritten(where); setResult(`${isams.name}: ${msg}`); }} />
       ) : doc ? (
         <DocumentReview key={doc.name} name={doc.name} lines={doc.lines} onCancel={() => setDoc(null)}
           onDone={(msg) => { setDoc(null); setResult(`${doc.name}: ${msg}`); }} />
@@ -228,10 +254,10 @@ export function ImportPage() {
       ) : !sheet ? (
         <div className="stack">
           <label className="drop">
-            <input type="file" accept=".csv,.tsv,.txt,.xlsx,.xls,.xlsm,.docx,.pdf,image/*" hidden onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; onFile(fs[0]); }} />
+            <input type="file" multiple accept=".csv,.tsv,.txt,.xlsx,.xls,.xlsm,.docx,.pdf,image/*" hidden onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; if (fs.length) d.addFiles(fs); }} />
             <Icon name="down" size={22} />
             <div style={{ fontWeight: 600, marginTop: 6 }}>Drop files anywhere in the app, or click to choose</div>
-            <div className="muted small">Class lists, past reports (spreadsheet, Word or PDF), grades, an iSAMS upload template or a screenshot; several at once is fine. Files are read on this device and are not uploaded anywhere.</div>
+            <div className="muted small">The report template you download from iSAMS, class lists, grades, iSAMS report exports or a screenshot; several at once is fine. Old reports in Word, PDF or text go straight into My voice. A file of this term's notes, with "notes" in its name, opens here for you to check before each note is filed on its pupil. Files are read on this device and are not uploaded anywhere.</div>
           </label>
           <div className="card spread">
             <div>
@@ -244,9 +270,15 @@ export function ImportPage() {
             <summary className="muted small">Or paste rows copied from a spreadsheet or an iSAMS grid</summary>
             <div className="stack" style={{ marginTop: 8 }}>
               <textarea rows={5} value={paste} onChange={(e) => setPaste(e.target.value)} placeholder={'School ID\tForename\tSurname\tSet\n…'} />
-              <div><button className="btn" disabled={!paste.trim()} onClick={() => load(parseText(paste))}>Read pasted rows</button></div>
+              <div><button className="btn" disabled={!paste.trim()} onClick={() => looksLikeGradeSheet(paste)
+                ? setError("That is one pupil's grade summary rather than rows of a table. Open the pupil (in a tutor or house set on the Write screen, or under Pupils and sets) and use Paste grades from iSAMS there.")
+                : load(parseText(paste))}>Read pasted rows</button></div>
             </div>
           </details>
+          <div className="card stack">
+            <h2>Your iSAMS report template</h2>
+            <p className="muted small">Download the Excel template for the cycle from iSAMS and drop it here. The app reads every sheet: the pupils, the comment column and its length rule, and any grade columns with their allowed values. It saves the pupils and sets, holds your reports to the template’s limits, and when you are done fills in the same file for you to upload back to iSAMS. Dropping a later download, or a copy you edited in Excel, shows any differences for you to choose between.</p>
+          </div>
           <div className="grid mt">
             <div className="card stack">
               <h2>Class lists</h2>
@@ -254,7 +286,7 @@ export function ImportPage() {
             </div>
             <div className="card stack">
               <h2>Past reports</h2>
-              <p className="muted small">From Reports, export previous cycles with the comment text, grades, subject, teacher and cycle name. Reports you kept as Word documents or PDFs can be dropped in too; they are split into one report per pupil for you to check. Your own reports teach the app your voice; everything appears beside each new report.</p>
+              <p className="muted small">Old reports you kept in Word, PDF or text: just drop them in. They are read for your style at once, with nothing to check or fill in, and shape every draft (see My voice). An iSAMS export of past reports with names and School IDs also files each one beside that pupil's next report.</p>
             </div>
             <div className="card stack">
               <h2>This cycle's grades and subject reports</h2>
@@ -310,8 +342,8 @@ export function ImportPage() {
               {kind === 'subject' && !has('subject') && (
                 <Field label="Subject" hint="(no subject column)"><input type="text" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="e.g. History" /></Field>
               )}
-              {what === 'roster' && !has('set') && (
-                <Field label="Name for this set"><input type="text" value={defaultSet} onChange={(e) => setDefaultSet(e.target.value)} placeholder="e.g. 9H2" /></Field>
+              {what === 'roster' && (!has('set') || noSet > 0) && (
+                <Field label="Name for this set" hint={has('set') ? `(for the ${noSet} row${noSet === 1 ? '' : 's'} with none)` : undefined}><input type="text" value={defaultSet} onChange={(e) => setDefaultSet(e.target.value)} placeholder="e.g. 9H2" /></Field>
               )}
               {what === 'reports' && (
                 <>
