@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { AppSettings, Cycle, Group, Lesson, Note, Pupil, Report } from './types';
+import type { Learned } from './lib/learn';
+import type { AppSettings, Cycle, Group, Lesson, Note, Pupil, Report, Sample } from './types';
 
 export interface Data {
   pupils: Pupil[];
@@ -8,6 +9,8 @@ export interface Data {
   reports: Report[];
   notes: Note[];
   lessons: Lesson[];
+  /** Past reports kept as examples of the teacher's writing. */
+  samples: Sample[];
   settings: AppSettings;
   pupilMap: Map<string, Pupil>;
   groupMap: Map<string, Group>;
@@ -16,6 +19,11 @@ export interface Data {
   go: (route: string) => void;
   toast: (msg: string) => void;
   quickNote: (pupilId?: string) => void;
+  /** Take files however they arrive (dropped, chosen or from the import screen) and send each where it belongs. */
+  addFiles: (files: File[]) => void;
+  /** What the last files of past reports added, shown on My voice. */
+  learned: (Pick<Learned, 'files' | 'failed'> & { busy?: boolean }) | null;
+  clearLearned: () => void;
   /** Files dropped anywhere in the app, waiting for the import screen to take them one at a time. */
   incoming: File[];
   takeIncoming: () => void;

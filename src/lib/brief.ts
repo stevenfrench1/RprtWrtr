@@ -1,7 +1,21 @@
 import type { Cycle, Group, Report } from '../types';
 import type { Data } from '../ui';
 import { buildPrompt, type PupilBrief } from './prompt';
-import { fingerprint, pickExemplars } from './voice';
+import { fingerprint, neutralise, neutraliseName, pickExemplars, recurringPhrases, usualLength, type Writing } from './voice';
+
+/** Everything the teacher has written that shows their voice: past reports dropped in, and reports they finished. */
+export function myWriting(d: Data, skip: Set<string> = new Set()): Writing[] {
+  const finished = d.reports
+    .filter((r) => r.mine && r.status === 'final' && r.text.trim() && !skip.has(r.id))
+    .map((r): Writing => {
+      const pupil = d.pupilMap.get(r.pupilId);
+      return { id: r.id, raw: r.text, text: neutralise(r.text, pupil), pupil, kind: r.kind, subject: r.subject, date: d.cycleMap.get(r.cycleId)?.date ?? '', group: r.cycleId };
+    });
+  const past = d.samples.map((s): Writing => ({
+    id: s.id, raw: neutraliseName(s.text, s.name), text: neutraliseName(s.text, s.name), kind: s.kind, subject: s.subject, date: s.date, group: s.batch,
+  }));
+  return [...finished, ...past];
+}
 
 /** My earlier reports on this pupil, of the same kind and subject, newest first. */
 export function previousReports(d: Data, r: Report, cycle: Cycle): Report[] {
@@ -44,17 +58,23 @@ export function makeBrief(d: Data, r: Report, cycle: Cycle, withCurrent = false)
 }
 
 export function promptFor(d: Data, cycle: Cycle, group: Group, batch: Report[], instruction: string, withCurrent = false) {
-  const ids = new Set(batch.map((r) => r.id));
-  const mine = d.reports.filter((r) => r.mine && r.status === 'final' && !ids.has(r.id));
-  const exemplars = pickExemplars(mine, d.settings.voice.exemplarIds, group.kind);
+  const writing = myWriting(d, new Set(batch.map((r) => r.id)));
+  const limit = cycle.limits[group.kind];
+  const usual = usualLength(writing, group.kind, limit.unit);
+  // Examples near the length the teacher will actually write this time.
+  const aim = Math.min(usual || Infinity, limit.max * 0.85);
+  const target = limit.unit === 'chars' ? aim : aim * 6;
+  const exemplars = pickExemplars(writing, group.kind, group.subject, Number.isFinite(target) ? target : 0);
   return buildPrompt({
     kind: group.kind,
     subject: group.subject,
     cycleName: cycle.name.replace(/\s*\(demo\)/, ''),
-    limit: cycle.limits[group.kind],
+    limit,
+    usual,
     voice: d.settings.voice,
-    fingerprint: fingerprint(mine, d.pupilMap),
-    exemplars: exemplars.map((r) => ({ text: r.text, pupil: d.pupilMap.get(r.pupilId) })),
+    fingerprint: fingerprint(writing),
+    habits: recurringPhrases(writing).map((p) => p.phrase),
+    exemplars: exemplars.map((w) => ({ text: w.raw, pupil: w.pupil })),
     lessons: [...d.lessons]
       .sort((a, b) => b.date.localeCompare(a.date))
       .slice(0, 8)

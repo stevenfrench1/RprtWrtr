@@ -228,10 +228,10 @@ export function ImportPage() {
       ) : !sheet ? (
         <div className="stack">
           <label className="drop">
-            <input type="file" accept=".csv,.tsv,.txt,.xlsx,.xls,.xlsm,.docx,.pdf,image/*" hidden onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; onFile(fs[0]); }} />
+            <input type="file" multiple accept=".csv,.tsv,.txt,.xlsx,.xls,.xlsm,.docx,.pdf,image/*" hidden onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; if (fs.length) d.addFiles(fs); }} />
             <Icon name="down" size={22} />
             <div style={{ fontWeight: 600, marginTop: 6 }}>Drop files anywhere in the app, or click to choose</div>
-            <div className="muted small">Class lists, past reports (spreadsheet, Word or PDF), grades, an iSAMS upload template or a screenshot; several at once is fine. Files are read on this device and are not uploaded anywhere.</div>
+            <div className="muted small">Class lists, grades, iSAMS report exports, an upload template or a screenshot; several at once is fine. Old reports in Word, PDF or text go straight into My voice. Files are read on this device and are not uploaded anywhere.</div>
           </label>
           <div className="card spread">
             <div>
@@ -254,7 +254,7 @@ export function ImportPage() {
             </div>
             <div className="card stack">
               <h2>Past reports</h2>
-              <p className="muted small">From Reports, export previous cycles with the comment text, grades, subject, teacher and cycle name. Reports you kept as Word documents or PDFs can be dropped in too; they are split into one report per pupil for you to check. Your own reports teach the app your voice; everything appears beside each new report.</p>
+              <p className="muted small">Old reports you kept in Word, PDF or text: just drop them in. They are read for your style at once, with nothing to check or fill in, and shape every draft (see My voice). An iSAMS export of past reports with names and School IDs also files each one beside that pupil's next report.</p>
             </div>
             <div className="card stack">
               <h2>This cycle's grades and subject reports</h2>

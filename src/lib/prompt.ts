@@ -16,8 +16,12 @@ export interface PromptInput {
   subject: string;
   cycleName: string;
   limit: Limit;
+  /** The teacher's usual length, in the limit's unit (0 or absent if not known). */
+  usual?: number;
   voice: Voice;
   fingerprint: string[];
+  /** Phrases that recur across the teacher's own reports. */
+  habits?: string[];
   exemplars: { text: string; pupil?: Pupil }[];
   lessons: { before: string; after: string; pupil?: Pupil }[];
   briefs: PupilBrief[];
@@ -63,6 +67,11 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
   if (v.favourites.trim()) L.push(`Turns of phrase that are mine (use sparingly, never more than one per report): ${v.favourites.trim()}`);
   if (v.extra.trim()) L.push(`Other habits: ${v.extra.trim()}`);
   for (const f of input.fingerprint) L.push(f);
+  const habits = input.habits ?? [];
+  if (habits.length)
+    L.push(
+      `Phrases that recur across my reports and are part of how I sound: ${habits.map((h) => `"${h}"`).join('; ')}. Use them where they fit what you are saying, but not all in one report and not in the same place every time.`,
+    );
   L.push('</my_voice>', '');
 
   if (input.exemplars.length) {
@@ -88,10 +97,12 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
     L.push('</how_i_edited_earlier_drafts>', '');
   }
 
+  // Where my own reports run shorter than the limit allows, my length is part of my voice.
+  const usual = input.usual && input.usual < input.limit.max * 0.75 ? input.usual : 0;
   const max =
     input.limit.unit === 'chars'
-      ? `${input.limit.max} characters including spaces (about ${Math.round(input.limit.max / 6)} words); the school's system cuts off anything longer, so aim for between ${Math.round(input.limit.max * 0.75)} and ${Math.round(input.limit.max * 0.95)}`
-      : `${input.limit.max} words; aim for between ${Math.round(input.limit.max * 0.8)} and ${input.limit.max}`;
+      ? `${input.limit.max} characters including spaces (about ${Math.round(input.limit.max / 6)} words); the school's system cuts off anything longer, so ${usual ? `keep close to my usual length of about ${usual} characters` : `aim for between ${Math.round(input.limit.max * 0.75)} and ${Math.round(input.limit.max * 0.95)}`}`
+      : `${input.limit.max} words; ${usual ? `keep close to my usual length of about ${usual} words` : `aim for between ${Math.round(input.limit.max * 0.8)} and ${input.limit.max}`}`;
   const bannedMine = v.banned
     .split(/[\n,;]/)
     .map((s) => s.trim())
@@ -106,7 +117,7 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
     '',
     `Continuity. Where an earlier report set a target, say whether the pupil has acted on it, if my notes or grades let you judge. Do not reuse wording from the earlier report; a parent may read the two side by side.`,
     '',
-    `Variety. These reports go home together and are compared in the car park. No two should open the same way or follow the same skeleton, and a phrase used in one should not turn up in another. Where my own habits above are fixed (how I open, how I close), keep to them and find the variety in what comes next.`,
+    `Variety. These reports go home together and are compared in the car park. No two should open the same way or follow the same skeleton, and a phrase used in one should not turn up in another${habits.length ? ', apart from the recurring phrases of mine listed above, used sparingly' : ''}. Where my own habits above are fixed (how I open, how I close), keep to them and find the variety in what comes next.`,
     '',
     `Sounding like a person. Write plain, exact sentences of uneven length. Readers now recognise machine-written prose, and these give it away: lists of three adjectives or virtues; sentences balanced as "not only X but also Y"; a closing sentence that sums up what was just said; long dashes; and words such as ${tells.join(', ')}. Avoid all of them.${bannedMine.length ? ` I also never write: ${bannedMine.join('; ')}.` : ''}`,
     '',

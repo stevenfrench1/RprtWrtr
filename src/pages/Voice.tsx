@@ -1,7 +1,9 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { db, saveSettings } from '../db';
-import { fingerprint, pickExemplars } from '../lib/voice';
-import { fullName, type Voice } from '../types';
+import { myWriting } from '../lib/brief';
+import { learnText } from '../lib/learn';
+import { fingerprint, recurringPhrases } from '../lib/voice';
+import { KIND_LABEL, type Sample, type Voice } from '../types';
 import { Commit, Field, Icon, useData } from '../ui';
 
 const TONES = [
@@ -13,27 +15,135 @@ const TONES = [
   'Brisk and economical',
 ];
 
+const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const monthYear = (iso: string) => (iso ? new Date(iso).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : '');
+
 export function VoicePage() {
   const d = useData();
   const v = d.settings.voice;
   const set = (patch: Partial<Voice>) => saveSettings({ voice: { ...v, ...patch } });
-  const mine = useMemo(() => d.reports.filter((r) => r.mine && r.status === 'final' && r.text.trim().length > 120), [d.reports]);
-  const print = useMemo(() => fingerprint(mine, d.pupilMap), [mine, d.pupilMap]);
-  const auto = useMemo(() => pickExemplars(mine, [], 'subject').map((r) => r.id), [mine]);
-  const chosen = v.exemplarIds.filter((id) => mine.some((r) => r.id === id));
-  const toggle = (id: string) => set({ exemplarIds: chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id].slice(-6) });
+  const writing = useMemo(() => myWriting(d), [d.reports, d.samples, d.pupilMap, d.cycleMap]); // eslint-disable-line
+  const print = useMemo(() => fingerprint(writing), [writing]);
+  const phrases = useMemo(() => recurringPhrases(writing), [writing]);
+  const long = writing.filter((w) => w.raw.trim().length > 80);
+  const files = useMemo(() => {
+    const m = new Map<string, Sample[]>();
+    for (const s of d.samples) m.set(s.batch, [...(m.get(s.batch) ?? []), s]);
+    return [...m.values()].sort((a, b) => b[0].date.localeCompare(a[0].date) || a[0].source.localeCompare(b[0].source));
+  }, [d.samples]);
+  const finished = d.reports.filter((r) => r.mine && r.status === 'final' && r.text.trim()).length;
+  const [paste, setPaste] = useState('');
   const lessons = [...d.lessons].sort((a, b) => b.date.localeCompare(a.date));
+  const l = d.learned;
+  const added = l?.files.reduce((a, f) => a + f.added, 0) ?? 0;
+  const had = l?.files.reduce((a, f) => a + f.had, 0) ?? 0;
 
   return (
     <div className="page">
       <header>
         <h1>My voice</h1>
-        <p>Drafts are written from three things: what you tell the app about how you write, reports you have actually written, and the changes you make to its drafts. The more of each, the less editing you do.</p>
+        <p>Drop in reports you have written before and every draft is shaped by them: your sentence lengths, your recurring phrases, how you open and close, how long you usually write. The more you add, the less editing you do.</p>
       </header>
 
       <div className="card stack">
-        <h2>1. How you write</h2>
-        <Field label="Your name" hint="as it appears as the author in iSAMS exports; used to recognise your own past reports">
+        <div className="spread">
+          <h2>1. Reports you have written</h2>
+          <span className="pill">{plural(writing.length, 'report')}</span>
+        </div>
+
+        {l && (
+          <div className={`callout ${l.busy ? '' : l.files.length ? 'ok' : 'warn'}`}>
+            {l.busy ? (
+              <b>Reading your files…</b>
+            ) : (
+              <div className="spread" style={{ alignItems: 'flex-start' }}>
+                <div>
+                  {l.files.length > 0 && (
+                    <div>
+                      <b>{added ? `Added ${plural(added, 'report')} from ${plural(l.files.length, 'file')}.` : 'Nothing new in those files.'}</b>{' '}
+                      {added > 0 && 'From now on, drafts are written in this style.'}
+                      {had > 0 && ` ${plural(had, 'report was', 'reports were')} already here and ${had === 1 ? 'was' : 'were'} skipped.`}
+                    </div>
+                  )}
+                  {l.failed.map((m) => <div key={m}>{m}</div>)}
+                </div>
+                <button className="btn ghost sm" aria-label="Dismiss" onClick={d.clearLearned}><Icon name="x" size={13} /></button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <label className="drop">
+          <input type="file" multiple accept=".docx,.docm,.doc,.pdf,.txt,.md" hidden
+            onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; if (fs.length) d.addFiles(fs); }} />
+          <Icon name="down" size={22} />
+          <div style={{ fontWeight: 600, marginTop: 6 }}>Drop old reports here, or anywhere in the app</div>
+          <div className="muted small">Word, PDF or text files, as many as you like, in any layout. Each report is read on this device and kept as an example of how you write. There is nothing to fill in.</div>
+        </label>
+
+        {long.length >= 3 ? (
+          <div className="callout">
+            <h3 style={{ color: 'inherit', marginBottom: 4 }}>What the app has noticed in your writing</h3>
+            <ul style={{ margin: 0, paddingLeft: 18 }}>
+              <li>Your reports usually run to about {median(long.map((w) => w.raw.trim().length))} characters ({median(long.map((w) => (w.raw.match(/\S+/g) ?? []).length))} words). Drafts aim for that, within the cycle's limit.</li>
+              {print.map((x) => <li key={x}>{x}</li>)}
+              {phrases.length > 0 && <li>Phrases you return to: {phrases.map((p) => `“${p.phrase}” (${Math.round(p.share * 100)}%)`).join(', ')}.</li>}
+            </ul>
+            <p className="small" style={{ marginTop: 6 }}>All of this, and a handful of your reports chosen to suit each set, go into every prompt with names removed.</p>
+          </div>
+        ) : (
+          <p className="muted small">Add at least three reports and the app will start measuring your style.</p>
+        )}
+
+        {(files.length > 0 || finished > 0) && (
+          <div className="stack" style={{ gap: 6 }}>
+            {files.map((f) => (
+              <details key={f[0].batch} className="libfile">
+                <summary>
+                  <span className="grow"><b>{f[0].source}</b> <span className="muted small">{[plural(f.length, 'report'), f[0].level, f[0].kind === 'subject' ? f[0].subject : KIND_LABEL[f[0].kind], monthYear(f[0].date)].filter(Boolean).join(' · ')}</span></span>
+                  <button className="btn ghost sm" aria-label={`Remove ${f[0].source}`} title="Remove this file's reports"
+                    onClick={async (e) => { e.preventDefault(); await db.samples.bulkDelete(f.map((s) => s.id)); d.toast(`Removed ${f[0].source}`); }}>
+                    <Icon name="trash" size={14} />
+                  </button>
+                </summary>
+                {f.map((s) => (
+                  <div key={s.id} className="row past" style={{ alignItems: 'flex-start', flexWrap: 'nowrap', padding: '6px 0', borderTop: '1px solid var(--line)' }}>
+                    <span className="grow">{s.text}</span>
+                    <button className="btn ghost sm" aria-label="Remove this report" onClick={() => db.samples.delete(s.id)}><Icon name="x" size={13} /></button>
+                  </div>
+                ))}
+              </details>
+            ))}
+            {finished > 0 && (
+              <div className="libfile"><b>Finished in RprtWrtr</b> <span className="muted small">{plural(finished, 'report')} you marked final or imported from iSAMS as your own</span></div>
+            )}
+          </div>
+        )}
+
+        <details>
+          <summary className="muted small">Or paste reports (one per paragraph)</summary>
+          <div className="stack" style={{ marginTop: 8 }}>
+            <textarea rows={5} className="serif" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="Paste reports from an email or an old document, with a blank line between each." />
+            <div>
+              <button className="btn" disabled={!paste.trim()}
+                onClick={async () => {
+                  const r = await learnText(paste);
+                  if (!r) return d.toast('No reports found in that text; each needs to be a sentence or two at least.');
+                  setPaste('');
+                  d.toast(r.added ? `Added ${plural(r.added, 'report')}` : 'Those reports are already here');
+                }}>
+                Add
+              </button>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <div className="card stack mt">
+        <h2>2. Anything else about how you write <span className="muted small" style={{ fontWeight: 400 }}>(optional)</span></h2>
+        <p className="muted small">Your reports above already say most of this. Add anything they would not show.</p>
+        <Field label="Your name" hint="as it appears as the author in iSAMS; used to pick out your own reports from documents that hold several teachers' reports">
           <Commit value={v.teacherName} placeholder="e.g. S French" onCommit={(x) => set({ teacherName: x })} />
         </Field>
         <div>
@@ -57,58 +167,12 @@ export function VoicePage() {
             <Commit area value={v.favourites} placeholder="e.g. 'more of that, please'; 'a term of two halves'" onCommit={(x) => set({ favourites: x })} />
           </Field>
           <Field label="Words and phrases you would never write" hint="one per line or comma-separated; also flagged in checks">
-            <Commit area value={v.banned} placeholder="e.g. a pleasure to teach, conscientious, lovely" onCommit={(x) => set({ banned: x })} />
+            <Commit area value={v.banned} placeholder="e.g. conscientious, lovely, journey" onCommit={(x) => set({ banned: x })} />
           </Field>
         </div>
         <Field label="Anything else about how you write" hint="habits, house style, how you handle bad news">
           <Commit area value={v.extra} placeholder="e.g. I refer to prep, not homework. I name the specific piece of work. When a pupil is underperforming I say so in the second sentence." onCommit={(x) => set({ extra: x })} />
         </Field>
-      </div>
-
-      <div className="card stack mt">
-        <div className="spread">
-          <h2>2. Reports you have written</h2>
-          <span className="pill">{mine.length} of your own reports on file</span>
-        </div>
-        {print.length ? (
-          <div className="callout">
-            <h3 style={{ color: 'inherit', marginBottom: 4 }}>What the app has measured in your writing</h3>
-            <ul style={{ margin: 0, paddingLeft: 18 }}>{print.map((l) => <li key={l}>{l}</li>)}</ul>
-          </div>
-        ) : (
-          <div className="callout warn">
-            Import at least a few reports you have written (Import from iSAMS, marked as your own) and the app will measure your sentence lengths and habits and pass them to every draft.
-            <div style={{ marginTop: 8 }}><button className="btn sm" onClick={() => d.go('import')}><Icon name="down" size={13} /> Import past reports</button></div>
-          </div>
-        )}
-        {mine.length > 0 && (
-          <>
-            <p className="muted small">
-              Each prompt includes a handful of your reports as models, with names removed. {chosen.length ? `You have chosen ${chosen.length}.` : 'The app picks a recent spread automatically (marked below); tick up to six to choose your own best work instead.'}
-            </p>
-            <div className="tablewrap" style={{ maxHeight: 380 }}>
-              <table>
-                <tbody>
-                  {mine.slice().sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 80).map((r) => {
-                    const p = d.pupilMap.get(r.pupilId);
-                    const on = chosen.includes(r.id);
-                    return (
-                      <tr key={r.id} className="click" onClick={() => toggle(r.id)}>
-                        <td><input type="checkbox" checked={on} readOnly aria-label="Use as a model" /></td>
-                        <td style={{ whiteSpace: 'nowrap' }}>
-                          <b style={{ fontWeight: 600 }}>{p ? fullName(p) : 'Pupil'}</b>
-                          <div className="muted small">{d.cycleMap.get(r.cycleId)?.name}</div>
-                          {!chosen.length && auto.includes(r.id) && <span className="pill info">auto</span>}
-                        </td>
-                        <td className="past">{r.text.length > 260 ? `${r.text.slice(0, 260)}…` : r.text}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
       </div>
 
       <div className="card stack mt">

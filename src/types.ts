@@ -70,6 +70,28 @@ export interface Note {
   context: string;
 }
 
+/**
+ * A report the teacher wrote in the past, kept only as an example of how they write.
+ * It belongs to no pupil on file: dropping a file of old reports needs no matching.
+ */
+export interface Sample {
+  id: string;
+  /** All the samples read from one file share a batch, so the file can be removed in one go. */
+  batch: string;
+  /** The file it came from, without its extension. */
+  source: string;
+  text: string;
+  /** The pupil's first name as written in the report ('' if none was found); swapped out before any prompt. */
+  name: string;
+  kind: Kind;
+  subject: string;
+  /** Year group or level from the file name, e.g. "2nd Form" or "L6th". */
+  level: string;
+  /** When it was written, as far as the file name or document says (ISO date, may be ''). */
+  date: string;
+  addedAt: number;
+}
+
 export interface Lesson {
   id: string;
   pupilId: string;

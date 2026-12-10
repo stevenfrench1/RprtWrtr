@@ -10,12 +10,12 @@ export function Home({ setSel }: { setSel: (s: Sel) => void }) {
   const name = d.settings.voice.teacherName.split(' ')[0];
   const hello = `Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}${name ? `, ${name}` : ''}`;
   const days = d.settings.lastBackup ? Math.floor((Date.now() - Date.parse(d.settings.lastBackup)) / 864e5) : -1;
-  const mineFinal = d.reports.filter((r) => r.mine && r.status === 'final' && r.text.trim()).length;
+  const mineFinal = d.reports.filter((r) => r.mine && r.status === 'final' && r.text.trim()).length + d.samples.length;
   const voiceSet = !!(d.settings.voice.opening || d.settings.voice.favourites || d.settings.voice.banned || d.settings.voice.extra);
 
   const steps: [boolean, string, string, string][] = [
     [d.pupils.length > 0, 'Import your class lists', 'Download your sets from iSAMS as CSV or Excel and drop the file in.', 'import'],
-    [mineFinal >= 5, 'Import reports you have written before', 'They teach the app your voice and sit beside each new report for reference.', 'import'],
+    [mineFinal >= 5, 'Drop in reports you have written before', 'Word, PDF or text files, any layout. The app reads your style from them and writes every draft that way; nothing to fill in.', 'voice'],
     [voiceSet, 'Describe your voice', 'Five minutes on how you open, how you close and what you would never write.', 'voice'],
     [d.cycles.length > 0, 'Set up this report cycle', 'Name it and set the length limit for each kind of report.', 'settings'],
   ];
