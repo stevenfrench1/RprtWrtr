@@ -164,6 +164,8 @@ export interface Note {
   date: string;
   text: string;
   context: string;
+  /** The cycle of the report the note was added beside on the Write screen; it always shows with that cycle's reports. */
+  cycleId?: string;
 }
 
 /**

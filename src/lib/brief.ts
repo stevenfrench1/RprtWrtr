@@ -103,21 +103,28 @@ function movedSince(d: Data, r: Report, cycle: Cycle): string[] {
   });
 }
 
-/** The date of the latest cycle before this one ('' if there is none). */
-export const priorDate = (cycles: Cycle[], cycle: Cycle) => cycles.reduce((m, c) => (c.date < cycle.date && c.date > m ? c.date : m), '');
+/**
+ * When the pupil's last report went out before this cycle ('' if never): the latest earlier cycle that is
+ * already past and holds a report on them with something in it. A cycle still to come has not gone out,
+ * and one with nothing on the pupil (the demo, another year group's file) was not their report.
+ */
+export function priorDate(d: Pick<Data, 'cycles' | 'reports'>, pupilId: string, cycle: Cycle, now = new Date().toISOString().slice(0, 10)) {
+  const theirs = new Set(d.reports.filter((x) => x.pupilId === pupilId && (x.text.trim() || hasGrades(x))).map((x) => x.cycleId));
+  return d.cycles.reduce((m, c) => (theirs.has(c.id) && c.date < cycle.date && c.date < now && c.date > m ? c.date : m), '');
+}
 
-export function notesFor(d: Pick<Data, 'cycles' | 'notes'>, r: { pupilId: string; kind: Kind }, cycle: Cycle) {
-  // Notes since the last cycle before this one; tutor and house notes stay out of subject reports.
-  const prior = priorDate(d.cycles, cycle);
+export function notesFor(d: Pick<Data, 'cycles' | 'notes' | 'reports'>, r: { pupilId: string; kind: Kind }, cycle: Cycle, now?: string) {
+  // Notes since the pupil's last report, and any added beside this cycle's reports; tutor and house notes stay out of subject reports.
+  const prior = priorDate(d, r.pupilId, cycle, now);
   return d.notes
-    .filter((n) => n.pupilId === r.pupilId && n.date > prior && (r.kind !== 'subject' || !/^(tutor|house)$/i.test(n.context)))
+    .filter((n) => n.pupilId === r.pupilId && (n.cycleId === cycle.id || n.date > prior) && (r.kind !== 'subject' || !/^(tutor|house)$/i.test(n.context)))
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
 /** The notes a finished report was written from: those on the pupil in its own cycle, and no later. */
-export function notesBehind(d: Pick<Data, 'cycleMap' | 'cycles' | 'notes'>, r: Report) {
+export function notesBehind(d: Pick<Data, 'cycleMap' | 'cycles' | 'notes' | 'reports'>, r: Report) {
   const cycle = d.cycleMap.get(r.cycleId);
-  return cycle ? notesFor(d, r, cycle).filter((n) => n.date <= cycle.date) : [];
+  return cycle ? notesFor(d, r, cycle).filter((n) => n.cycleId === cycle.id || n.date <= cycle.date) : [];
 }
 
 export function makeBrief(d: Data, r: Report, cycle: Cycle, withCurrent = false): PupilBrief {

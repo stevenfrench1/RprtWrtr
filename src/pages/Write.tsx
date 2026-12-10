@@ -368,7 +368,7 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
           <form className="row" onSubmit={async (e) => {
             e.preventDefault();
             if (!note.trim()) return;
-            await db.notes.add({ id: uid(), pupilId: p.id, date: today(), text: note.trim(), context: group.kind === 'subject' ? group.subject : group.kind === 'tutor' ? 'Tutor' : 'House' });
+            await db.notes.add({ id: uid(), pupilId: p.id, date: today(), text: note.trim(), context: group.kind === 'subject' ? group.subject : group.kind === 'tutor' ? 'Tutor' : 'House', cycleId: cycle.id });
             setNote('');
           }}>
             <input type="text" className="grow" value={note} onChange={(e) => setNote(e.target.value)} placeholder={`Add a note about ${knownAs(p)}`} />
