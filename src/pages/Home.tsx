@@ -17,8 +17,12 @@ export function Home({ setSel }: { setSel: (s: Sel) => void }) {
   const mineFinal = d.reports.filter((r) => r.mine && r.status === 'final' && r.text.trim()).length;
   const voiceSet = !!(d.settings.voice.opening || d.settings.voice.favourites || d.settings.voice.banned || d.settings.voice.extra);
 
+  // Pupils can arrive without a set (with past reports, say); writing needs one, so that counts as not done.
+  const loose = d.pupils.length > 0 && !d.groups.length;
   const steps: [boolean, string, string, string][] = [
-    [d.pupils.length > 0, 'Import your class lists', 'Download your sets from iSAMS as CSV or Excel and drop the file in.', 'import'],
+    loose
+      ? [false, 'Put your pupils into sets', `${d.pupils.length} pupils are loaded but none is in a set yet. Reports are written set by set.`, 'write']
+      : [d.pupils.length > 0, 'Import your class lists', 'Download your sets from iSAMS as CSV or Excel and drop the file in.', 'import'],
     [mineFinal >= 5, 'Import reports you have written before', 'They teach the app your voice and sit beside each new report for reference.', 'import'],
     [voiceSet, 'Describe your voice', 'Five minutes on how you open, how you close and what you would never write.', 'voice'],
     [d.cycles.length > 0, 'Start this report cycle', 'Choose which English Teacher, Tutor and Houseparent reports you are writing, and set the minimum, maximum and hard maximum for each from a template.', '@cycle'],
