@@ -130,10 +130,14 @@ export function ImportPage() {
   const has = (t: Target) => Object.values(mapping).includes(t);
   const rows = useMemo(() => (sheet ? toRows(sheet, mapping) : []), [sheet, mapping]);
   const named = has('fullName') || (has('forename') && has('surname'));
+  // Pupils on rows without a set would arrive in no set, and there would be nothing to write against.
+  const noSet = rows.filter((r) => !r.set.trim()).length;
   const problems: string[] = [];
   if (sheet) {
     if (!named && !has('isamsId')) problems.push('Match a column to the pupil name (or forename and surname).');
     if (what === 'roster' && !has('set') && !defaultSet.trim()) problems.push('There is no set column, so give the set a name below.');
+    else if (what === 'roster' && noSet > 0 && !defaultSet.trim())
+      problems.push(`${noSet} row${noSet === 1 ? ' has' : 's have'} nothing in the set column, so give ${noSet === 1 ? 'it' : 'them'} a set name below.`);
     if (what === 'reports' && cycleChoice === '@new' && !newName.trim()) problems.push('Name the report cycle these belong to.');
     if (what === 'reports' && cycleChoice === '@column' && !has('cycle')) problems.push('Match a column to the report cycle, or choose a cycle below.');
     if (what === 'reports' && !has('comment') && !has('grade')) problems.push('Match at least a comment or a grade column.');
@@ -313,8 +317,8 @@ export function ImportPage() {
               {kind === 'subject' && !has('subject') && (
                 <Field label="Subject" hint="(no subject column)"><input type="text" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="e.g. History" /></Field>
               )}
-              {what === 'roster' && !has('set') && (
-                <Field label="Name for this set"><input type="text" value={defaultSet} onChange={(e) => setDefaultSet(e.target.value)} placeholder="e.g. 9H2" /></Field>
+              {what === 'roster' && (!has('set') || noSet > 0) && (
+                <Field label="Name for this set" hint={has('set') ? `(for the ${noSet} row${noSet === 1 ? '' : 's'} with none)` : undefined}><input type="text" value={defaultSet} onChange={(e) => setDefaultSet(e.target.value)} placeholder="e.g. 9H2" /></Field>
               )}
               {what === 'reports' && (
                 <>

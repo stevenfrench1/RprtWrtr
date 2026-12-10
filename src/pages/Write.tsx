@@ -9,6 +9,7 @@ import { byName, copyText, Icon, Seg, useData } from '../ui';
 import { DraftDialog } from './Draft';
 import { AcademicPicture, GradePaste } from './Grades';
 import { PronounControl } from './Pronouns';
+import { SetUp } from './SetUp';
 
 type Tab = 'checks' | 'then' | 'subjects' | 'phrases';
 
@@ -51,19 +52,8 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
     return m;
   }, [rows, cycle, group, d.settings.voice.banned]); // eslint-disable-line
 
-  if (!cycle || !group)
-    return (
-      <div className="page">
-        <div className="empty card">
-          <h2>Nothing to write yet</h2>
-          <p>Import a class list from iSAMS and add a report cycle, or load the demonstration set to look around.</p>
-          <div className="row" style={{ justifyContent: 'center', marginTop: 14 }}>
-            <button className="btn primary" onClick={() => d.go('import')}>Import from iSAMS</button>
-            <button className="btn" onClick={() => d.go('settings')}>Add a cycle</button>
-          </div>
-        </div>
-      </div>
-    );
+  // Writing needs a set and a cycle; pupils can arrive with neither, so set them up here.
+  if (!cycle || !group) return <SetUp />;
 
   const active = rows.find((x) => x.p.id === sel.pupilId) ?? rows[0];
   const shown = rows.filter((x) => filter === 'all' || x.r.status !== 'final');
