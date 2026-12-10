@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, type Pupil, type Report } from '../types';
+import { DEFAULT_SETTINGS, type Pupil } from '../types';
 import { lastTarget, runChecks, type CheckCtx } from './checks';
 import { autoMap, classify, guessDate, parseText, splitName, toRows, buildExport } from './isams';
 import { makeMasker } from './pseudo';
 import { buildPrompt, parseReply } from './prompt';
-import { learnLesson, neutralise, personalise, pickExemplars } from './voice';
+import { learnLesson, neutralise, personalise, pickExemplars, type Writing } from './voice';
 import { decrypt, encrypt } from './backup';
 import { applyImportedGender, assumeIfUnset, guessGender, pronounState } from './names';
 import { detectOrder, rowsToPupils, wordsToRows, type Word } from './ocr';
@@ -152,13 +152,12 @@ describe('voice', () => {
     expect(learnLesson('Same.', 'Same.')).toBeNull();
   });
   it('picks examples with their notes first, and ones free of machine-like wording before the rest', () => {
-    const rep = (id: string, pupilId: string, text: string, updatedAt: number): Report => ({
-      id, cycleId: 'c', pupilId, groupId: '', kind: 'subject', subject: 'English', author: '', mine: true, grades: {},
-      text: text + 'x'.repeat(130), aiDraft: '', query: '', status: 'final', copied: true, updatedAt,
+    const w = (id: string, text: string, day: number, notes?: string[]): Writing => ({
+      id, raw: text + 'x'.repeat(130), text: text + 'x'.repeat(130), kind: 'subject', subject: 'English', date: `2024-06-${String(day).padStart(2, '0')}`, group: 'g', ...(notes ? { notes } : {}),
     });
-    const reps = [rep('a', '1', 'Her work is a testament to effort. ', 9), rep('b', '2', 'Plain and true. ', 8), rep('c', '3', 'Notes behind this one. ', 1), rep('d', '4', 'Another plain one. ', 7), rep('e', '5', 'Older plain one. ', 2)];
-    expect(pickExemplars(reps, [], 'subject', 4, (r) => r.id === 'c').map((r) => r.id)).toEqual(['c', 'b', 'd', 'e']);
-    expect(pickExemplars(reps, [], 'subject', 2).map((r) => r.id)).toEqual(['b', 'd']);
+    const items = [w('a', 'Her work is a testament to effort. ', 9), w('b', 'Plain and true. ', 8), w('c', 'Notes behind this one. ', 1, ['reads widely']), w('d', 'Another plain one. ', 7), w('e', 'Older plain one. ', 2)];
+    expect(pickExemplars(items, 'subject', 'English', 0, 4).map((x) => x.id)).toEqual(['c', 'b', 'd', 'e']);
+    expect(pickExemplars(items.filter((x) => x.id !== 'c'), 'subject', 'English', 0, 2).map((x) => x.id)).toEqual(['b', 'd']);
   });
   it('de-names and re-names phrases', () => {
     expect(personalise(neutralise('Barney talks well. Barnaby too.', barney), ottilie)).toBe('Ottilie talks well. Ottilie too.');

@@ -173,12 +173,12 @@ describe('paragraphs that open with the name', () => {
 
 describe('cycle, subject and notes from the file', () => {
   it('reads the cycle from the file name', () => {
-    expect(['Short_5_Dec-2324.docx', 'Long_1_June2324.docx', 'Summer_2026_reports.pdf', 'Y9 Lent 2025-26.docx', 'Reports Michaelmas2526.docx', 'Mayhew notes.docx'].map(cycleFromName))
+    expect(['Set_9_Dec-2324.docx', 'Y10_June2324.docx', 'Summer_2026_reports.pdf', 'Y9 Lent 2025-26.docx', 'Reports Michaelmas2526.docx', 'Mayhew notes.docx'].map(cycleFromName))
       .toEqual(['December 2023', 'June 2024', 'Summer 2026', 'Lent 2026', 'Michaelmas 2025', '']);
     expect([guessDate('December 2023', 'x'), guessDate('June 2024', 'x')]).toEqual(['2023-12-15', '2024-06-15']);
   });
   it('prefers the cycle the document itself names', () => {
-    expect(segment(L('Trinity Term 2026', 'Ottilie Farrow', long('Ottilie')), set, 'Long_June2324.docx').cycle).toBe('Trinity 2026');
+    expect(segment(L('Trinity Term 2026', 'Ottilie Farrow', long('Ottilie')), set, 'Y10_June2324.docx').cycle).toBe('Trinity 2026');
   });
   it('guesses the subject only when the reports agree on it', () => {
     const inEnglish = (w: string) => para(w, 'has worked hard in English this year and should be proud of the progress she has made with her essays.');
@@ -186,6 +186,6 @@ describe('cycle, subject and notes from the file', () => {
     expect(segment(L('History', 'Ottoline', inEnglish('Ottoline'), 'Wenceslas', inEnglish('Wenceslas')), []).subject).toBe('');
   });
   it('knows a notes file by its name', () => {
-    expect(['Long_3_June2324_Notes.docx', 'notes 9C.pdf', 'Long_3_June2324.docx', 'Nottingham.docx'].map(looksLikeNotes)).toEqual([true, true, false, false]);
+    expect(['Y10_June2324_Notes.docx', 'notes 9C.pdf', 'Y10_June2324.docx', 'Nottingham.docx'].map(looksLikeNotes)).toEqual([true, true, false, false]);
   });
 });

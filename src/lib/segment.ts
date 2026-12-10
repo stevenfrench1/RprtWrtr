@@ -24,7 +24,7 @@ export interface Segment {
   skip: boolean;
 }
 
-const SUBJECTS = [
+export const SUBJECTS = [
   'English Literature', 'English Language', 'English', 'Further Mathematics', 'Further Maths', 'Mathematics', 'Maths',
   'Combined Science', 'Science', 'Biology', 'Chemistry', 'Physics', 'Ancient History', 'History of Art', 'History', 'Geography',
   'French', 'Spanish', 'German', 'Latin', 'Classical Greek', 'Greek', 'Classical Civilisation', 'Classics', 'Mandarin', 'Italian',
@@ -76,7 +76,7 @@ const PARTICLE = /^(de|da|di|du|del|della|der|den|van|von|al|el|bin|ibn)$/;
 const capWords = (t: string) => t.match(/\p{Lu}[\p{L}'’-]*/gu) ?? [];
 const stem = (w: string) => w.toLowerCase().replace(/['’]s$/, '');
 /** The same name, or a short form of it: Kate and Katherine, Freddie and Frederick, Rob and Robert. */
-function near(a: string, b: string) {
+export function near(a: string, b: string) {
   if (a === b) return true;
   const n = Math.min(a.length, b.length);
   if (n >= 3 && (a.startsWith(b) || b.startsWith(a))) return true;
@@ -158,7 +158,7 @@ const CYCLE_IN_NAME = new RegExp(
   'i',
 );
 
-/** The report cycle a file name points to: "Short_5_Dec-2324.docx" is December 2023, "Long_1_June2324" June 2024. */
+/** The report cycle a file name points to: "Set_9_Dec-2324.docx" is December 2023, "Y10_June2324" June 2024. */
 export function cycleFromName(file: string): string {
   const m = file.replace(/\.[a-z0-9]+$/i, '').replace(/[_.]+/g, ' ').match(CYCLE_IN_NAME);
   if (!m) return '';
@@ -190,7 +190,7 @@ function guessSubject(segs: Segment[]): string {
   return top && top[1] >= 2 && top[1] >= segs.length * 0.15 && (!next || top[1] > 2 * next[1]) ? top[0] : '';
 }
 
-function section(t: string): { kind: Kind; subject: string; author: string; skip: boolean } | null {
+export function section(t: string): { kind: Kind; subject: string; author: string; skip: boolean } | null {
   const s = t.replace(/\s*:\s*$/, '').trim();
   if (s.length > 70 || !/^[A-Z]/.test(s)) return null;
   if (TUTOR_RE.test(s)) return { kind: 'tutor', subject: '', author: '', skip: false };

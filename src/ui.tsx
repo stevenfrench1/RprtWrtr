@@ -1,5 +1,7 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { AppSettings, Cycle, Group, Lesson, Note, Pupil, Report } from './types';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { Learned } from './lib/learn';
+import type { Dir } from './lib/progress';
+import { VERDICT_LABEL, type AppSettings, type Cycle, type GradeScale, type Group, type IsamsTemplate, type Lesson, type Note, type Pupil, type Report, type Sample, type Verdict } from './types';
 
 export interface Data {
   pupils: Pupil[];
@@ -8,7 +10,13 @@ export interface Data {
   reports: Report[];
   notes: Note[];
   lessons: Lesson[];
+  /** Past reports kept as examples of the teacher's writing. */
+  samples: Sample[];
+  /** Report templates downloaded from iSAMS, kept to be filled in for upload. */
+  templates: IsamsTemplate[];
   settings: AppSettings;
+  /** Which way each numbered grade heading runs: the teacher's settings, with 1 best by default on the 1 to 5 scale. */
+  scales: Record<string, GradeScale>;
   pupilMap: Map<string, Pupil>;
   groupMap: Map<string, Group>;
   cycleMap: Map<string, Cycle>;
@@ -16,6 +24,11 @@ export interface Data {
   go: (route: string) => void;
   toast: (msg: string) => void;
   quickNote: (pupilId?: string) => void;
+  /** Take files however they arrive (dropped, chosen or from the import screen) and send each where it belongs. */
+  addFiles: (files: File[]) => void;
+  /** What the last files of past reports added, shown on My voice. */
+  learned: (Pick<Learned, 'files' | 'failed'> & { busy?: boolean }) | null;
+  clearLearned: () => void;
   /** Files dropped anywhere in the app, waiting for the import screen to take them one at a time. */
   incoming: File[];
   takeIncoming: () => void;
@@ -44,6 +57,7 @@ const PATHS: Record<string, string> = {
   spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z',
   arrow: 'M5 12h14m0 0-5-5m5 5-5 5',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+  chart: 'M3 21h18M7 17v-5M12 17V7M17 17v-8',
 };
 
 export function Icon({ name, size = 16 }: { name: string; size?: number }) {
@@ -55,14 +69,19 @@ export function Icon({ name, size = 16 }: { name: string; size?: number }) {
 }
 
 export function Dialog(props: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; narrow?: boolean; head?: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
+    const h = (e: KeyboardEvent) => {
+      // Only the dialog on top closes; one opened from inside another leaves its parent open.
+      const all = document.querySelectorAll('.dialog');
+      if (e.key === 'Escape' && all[all.length - 1] === ref.current) props.onClose();
+    };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
   });
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}>
-      <div className={`dialog ${props.narrow ? 'narrow' : ''}`} role="dialog" aria-label={props.title}>
+      <div ref={ref} className={`dialog ${props.narrow ? 'narrow' : ''}`} role="dialog" aria-label={props.title}>
         <header>
           <h2>{props.title}</h2>
           {props.head}
@@ -99,17 +118,19 @@ export function Field(props: { label: string; hint?: string; children: ReactNode
 }
 
 /** A text input that edits a local copy and commits when you leave it. */
-export function Commit(props: { value: string; onCommit: (v: string) => void; area?: boolean; rows?: number; placeholder?: string; type?: string; style?: React.CSSProperties }) {
+export function Commit(props: { value: string; onCommit: (v: string) => void; area?: boolean; rows?: number; placeholder?: string; type?: string; style?: React.CSSProperties; disabled?: boolean; min?: number; 'aria-label'?: string }) {
   const [v, setV] = useState(props.value);
   useEffect(() => setV(props.value), [props.value]);
   const common = {
     value: v,
     placeholder: props.placeholder,
     style: props.style,
+    disabled: props.disabled,
+    'aria-label': props['aria-label'],
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setV(e.target.value),
     onBlur: () => v !== props.value && props.onCommit(v),
   };
-  return props.area ? <textarea rows={props.rows ?? 3} {...common} /> : <input type={props.type ?? 'text'} {...common} />;
+  return props.area ? <textarea rows={props.rows ?? 3} {...common} /> : <input type={props.type ?? 'text'} min={props.min} {...common} />;
 }
 
 export async function copyText(text: string) {
@@ -127,3 +148,23 @@ export async function copyText(text: string) {
 
 export const byName = (a: Pupil, b: Pupil) =>
   a.surname.localeCompare(b.surname) || (a.preferred || a.forename).localeCompare(b.preferred || b.forename);
+
+const CHANGE: Record<Dir, [string, string]> = {
+  up: ['▲', 'up from'],
+  down: ['▼', 'down from'],
+  same: ['=', 'unchanged from'],
+  changed: ['•', 'was'],
+};
+
+/** A small mark for how a grade moved since last time; "changed" means the app cannot tell which way is better. */
+export function Change({ dir, before }: { dir: Dir; before: string }) {
+  const [mark, words] = CHANGE[dir];
+  const title = `${words[0].toUpperCase()}${words.slice(1)} ${before}${dir === 'changed' ? ' (set which way this grade runs to see up or down)' : ''}`;
+  return <span className={`chg ${dir}`} title={title} aria-label={title}>{mark}</span>;
+}
+
+const VERDICT_TONE: Record<Verdict, string> = { met: 'ok', partly: 'info', not: 'warn', unsure: '' };
+
+export function VerdictPill({ verdict }: { verdict: Verdict }) {
+  return <span className={`pill ${VERDICT_TONE[verdict]}`}>{VERDICT_LABEL[verdict]}</span>;
+}

@@ -1,11 +1,12 @@
 import { db, newCycle, today, uid } from '../db';
 import type { Cycle, Group, Kind, Note, Pupil, Report } from '../types';
+import { gradeKey, type SheetRow } from './grades';
 import { guessDate, type Row } from './isams';
 import { applyImportedGender, assumeIfUnset } from './names';
 
 const key = (f: string, s: string) => `${f}|${s}`.toLowerCase();
 
-async function pupilIndex() {
+export async function pupilIndex() {
   const pupils = await db.pupils.toArray();
   const byPupil = new Map(pupils.map((p) => [p.id, p]));
   const byId = new Map<string, Pupil>();
@@ -200,4 +201,53 @@ export async function importNotes(rows: Row[], o: NoteOpts) {
     (same ? `; ${same} already there` : '') +
     '.'
   );
+}
+
+/** Colleagues' subject entries for one pupil in one cycle, where a pasted grade summary is kept. */
+async function colleagueEntries(pupilId: string, cycleId: string) {
+  return (await db.reports.where('cycleId').equals(cycleId).toArray()).filter((r) => r.pupilId === pupilId && r.kind === 'subject' && !r.mine);
+}
+
+/**
+ * Save a pupil's grade summary from iSAMS. Each subject's grades go on that subject's entry for the
+ * cycle (alongside any report text already imported), and a new paste replaces the last one.
+ */
+export async function saveGradeSheet(pupilId: string, cycleId: string, rows: SheetRow[]) {
+  const existing = await colleagueEntries(pupilId, cycleId);
+  const bySubject = new Map(existing.map((r) => [r.subject.toLowerCase(), r]));
+  const keep = new Set<string>();
+  const out: Report[] = [];
+  for (const row of rows) {
+    const hit = bySubject.get(row.subject.toLowerCase());
+    if (hit) {
+      // The same measure under an older heading ("Attainment Grade") gives way to the new one.
+      const fresh = new Set(Object.keys(row.grades));
+      const grades = Object.fromEntries(Object.entries(hit.grades).filter(([k]) => !fresh.has(gradeKey(k))));
+      out.push({ ...hit, grades: { ...grades, ...row.grades }, author: hit.author || row.author, updatedAt: Date.now() });
+      keep.add(hit.id);
+    } else {
+      const rep: Report = {
+        id: uid(), cycleId, pupilId, groupId: '', kind: 'subject', subject: row.subject, author: row.author, mine: false,
+        grades: { ...row.grades }, text: '', aiDraft: '', query: '', status: 'todo', copied: false, updatedAt: Date.now(),
+      };
+      bySubject.set(row.subject.toLowerCase(), rep);
+      out.push(rep);
+      keep.add(rep.id);
+    }
+  }
+  // Subjects missing from the new paste lose their old grades; a colleague's report text is kept.
+  const stale = existing.filter((r) => !keep.has(r.id));
+  await db.transaction('rw', db.reports, async () => {
+    await db.reports.bulkPut([...out, ...stale.filter((r) => r.text.trim()).map((r) => ({ ...r, grades: {}, updatedAt: Date.now() }))]);
+    await db.reports.bulkDelete(stale.filter((r) => !r.text.trim()).map((r) => r.id));
+  });
+}
+
+/** Take a pupil's grades for the cycle back out. Colleagues' report text, if any was imported, stays. */
+export async function clearGradeSheet(pupilId: string, cycleId: string) {
+  const existing = await colleagueEntries(pupilId, cycleId);
+  await db.transaction('rw', db.reports, async () => {
+    await db.reports.bulkDelete(existing.filter((r) => !r.text.trim()).map((r) => r.id));
+    await db.reports.bulkPut(existing.filter((r) => r.text.trim()).map((r) => ({ ...r, grades: {}, updatedAt: Date.now() })));
+  });
 }
