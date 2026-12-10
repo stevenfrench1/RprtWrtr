@@ -208,6 +208,12 @@ table.rules .num input { width: 84px; }
 .maprow .eg { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drop { border: 1.5px dashed #cfcbc2; border-radius: 10px; padding: 34px 20px; text-align: center; background: #fdfcfa; cursor: pointer; display: block; }
 .drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.libfile { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; background: var(--surface); }
+.libfile > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
+.libfile > summary::-webkit-details-marker { display: none; }
+.libfile > summary::before { content: "▸"; color: var(--faint); font-size: 11px; }
+.libfile[open] > summary::before { content: "▾"; }
+.libfile[open] > summary { margin-bottom: 4px; }
 .copyrow { display: grid; grid-template-columns: 180px 1fr auto; gap: 14px; align-items: start; padding: 12px 16px; border-bottom: 1px solid #efece6; }
 .copyrow.done { opacity: 0.55; }
 .copyrow p { font: 14.5px/1.55 var(--serif); }

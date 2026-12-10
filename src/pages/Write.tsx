@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Sel } from '../App';
 import { db, ensureReports, today, uid } from '../db';
-import { gradesBefore, lastTargetFor, notesFor, previousReports, subjectReports } from '../lib/brief';
+import { gradesBefore, lastTargetFor, myWriting, notesFor, previousReports, subjectReports } from '../lib/brief';
 import { measure, runChecks, worst, type Issue } from '../lib/checks';
 import { gradeChanges, targetOf } from '../lib/progress';
 import { looksPast } from '../lib/setup';
@@ -567,13 +567,13 @@ function Subjects({ report, cycle }: { report: Report; cycle: Cycle }) {
 function Phrases({ report, pupil, onInsert }: { report: Report; pupil: Pupil; onInsert: () => void }) {
   const d = useData();
   const [q, setQ] = useState('');
-  const bank = useMemo(() => phraseBank(d.reports.filter((r) => r.mine && r.status === 'final' && r.id !== report.id), d.pupilMap), [d.reports, d.pupilMap, report.id]);
+  const bank = useMemo(() => phraseBank(myWriting(d, new Set([report.id]))), [d.reports, d.samples, d.pupilMap, report.id]); // eslint-disable-line
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const hits = bank.filter((p) => words.every((w) => p.text.toLowerCase().includes(w))).slice(0, 40);
   return (
     <>
       <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search sentences you have written before" />
-      {!bank.length && <p className="muted">Your phrase bank fills itself from reports you have written or imported as your own.</p>}
+      {!bank.length && <p className="muted">Your phrase bank fills itself from reports you have written, including old ones dropped into My voice.</p>}
       {hits.map((p) => (
         <button key={p.text} className="phrase" title="Add to the end of this report"
           onClick={async () => {

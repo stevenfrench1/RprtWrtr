@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { Learned } from './lib/learn';
 import type { Dir } from './lib/progress';
-import { VERDICT_LABEL, type AppSettings, type Cycle, type GradeScale, type Group, type IsamsTemplate, type Lesson, type Note, type Pupil, type Report, type Verdict } from './types';
+import { VERDICT_LABEL, type AppSettings, type Cycle, type GradeScale, type Group, type IsamsTemplate, type Lesson, type Note, type Pupil, type Report, type Sample, type Verdict } from './types';
 
 export interface Data {
   pupils: Pupil[];
@@ -9,6 +10,8 @@ export interface Data {
   reports: Report[];
   notes: Note[];
   lessons: Lesson[];
+  /** Past reports kept as examples of the teacher's writing. */
+  samples: Sample[];
   /** Report templates downloaded from iSAMS, kept to be filled in for upload. */
   templates: IsamsTemplate[];
   settings: AppSettings;
@@ -21,6 +24,11 @@ export interface Data {
   go: (route: string) => void;
   toast: (msg: string) => void;
   quickNote: (pupilId?: string) => void;
+  /** Take files however they arrive (dropped, chosen or from the import screen) and send each where it belongs. */
+  addFiles: (files: File[]) => void;
+  /** What the last files of past reports added, shown on My voice. */
+  learned: (Pick<Learned, 'files' | 'failed'> & { busy?: boolean }) | null;
+  clearLearned: () => void;
   /** Files dropped anywhere in the app, waiting for the import screen to take them one at a time. */
   incoming: File[];
   takeIncoming: () => void;

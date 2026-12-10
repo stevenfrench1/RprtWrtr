@@ -22,7 +22,7 @@ export interface Segment {
   skip: boolean;
 }
 
-const SUBJECTS = [
+export const SUBJECTS = [
   'English Literature', 'English Language', 'English', 'Further Mathematics', 'Further Maths', 'Mathematics', 'Maths',
   'Combined Science', 'Science', 'Biology', 'Chemistry', 'Physics', 'Ancient History', 'History of Art', 'History', 'Geography',
   'French', 'Spanish', 'German', 'Latin', 'Classical Greek', 'Greek', 'Classical Civilisation', 'Classics', 'Mandarin', 'Italian',
@@ -50,7 +50,7 @@ interface Ref {
 const low = (s: string) => s.toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, ' ').trim();
 const cap = (s: string) => (s === s.toUpperCase() && s.length > 1 ? s[0] + s.slice(1).toLowerCase() : s);
 
-function section(t: string): { kind: Kind; subject: string; author: string; skip: boolean } | null {
+export function section(t: string): { kind: Kind; subject: string; author: string; skip: boolean } | null {
   const s = t.replace(/\s*:\s*$/, '').trim();
   if (s.length > 70 || !/^[A-Z]/.test(s)) return null;
   if (TUTOR_RE.test(s)) return { kind: 'tutor', subject: '', author: '', skip: false };

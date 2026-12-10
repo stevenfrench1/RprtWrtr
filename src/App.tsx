@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { db, mergeSettings, today, uid } from './db';
+import { isProseFile, learnFiles, type Learned } from './lib/learn';
 import { scalesWithDefaults } from './lib/progress';
 import { Home } from './pages/Home';
 import { ImportPage } from './pages/Import';
@@ -43,6 +44,7 @@ export function App() {
   const reports = useLiveQuery(() => db.reports.toArray());
   const notes = useLiveQuery(() => db.notes.toArray());
   const lessons = useLiveQuery(() => db.lessons.toArray());
+  const samples = useLiveQuery(() => db.samples.toArray());
   const templates = useLiveQuery(() => db.templates.toArray());
   const stored = useLiveQuery(async () => (await db.settings.get('app'))?.value ?? null);
 
@@ -54,7 +56,43 @@ export function App() {
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
 
-  // Drop a file anywhere: backups go to Settings, everything readable goes to the import screen.
+  const [learned, setLearned] = useState<Data['learned']>(null);
+  const teacher = useRef('');
+  teacher.current = mergeSettings(stored).voice.teacherName;
+
+  // Files from anywhere. Word, PDF and text files of past reports are read and kept as examples of
+  // your writing straight away; spreadsheets and screenshots go to the import screen; a backup to Settings.
+  const addFiles = useCallback(async (dropped: File[]) => {
+    const backup = dropped.find((f) => /\.rwbackup$/i.test(f.name));
+    const prose = dropped.filter((f) => isProseFile(f.name));
+    const sheets = dropped.filter((f) => !prose.includes(f) && (f.type.startsWith('image/') || /\.(csv|tsv|xlsx|xlsm|xls)$/i.test(f.name)));
+    const other = dropped.filter((f) => f !== backup && !prose.includes(f) && !sheets.includes(f));
+    if (other.length)
+      setToast(`Cannot read ${other.map((f) => f.name).join(', ')}. Use Word, PDF, text, CSV, Excel, an image or a backup file.`);
+    let got: Learned = { files: [], toImport: [], failed: [] };
+    if (prose.length) {
+      setLearned({ files: [], failed: [], busy: true });
+      if (!sheets.length) location.hash = '/voice';
+      try {
+        got = await learnFiles(prose, teacher.current);
+        setLearned(got.files.length || got.failed.length ? { files: got.files, failed: got.failed } : null);
+      } catch (e) {
+        setLearned({ files: [], failed: [`Could not save those reports: ${(e as Error).message}.`] });
+      }
+    }
+    const queue = [...sheets, ...got.toImport];
+    if (queue.length) {
+      setIncoming((q) => [...q, ...queue]);
+      location.hash = '/import';
+      const n = got.files.reduce((a, f) => a + f.added, 0);
+      if (n) setToast(`${n} past report${n === 1 ? '' : 's'} added to My voice`);
+    } else if (!prose.length && backup) {
+      setRestoreFile(backup);
+      location.hash = '/settings';
+    }
+  }, []);
+
+  // Drop a file anywhere in the app.
   useEffect(() => {
     let depth = 0;
     const files = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
@@ -66,19 +104,7 @@ export function App() {
       e.preventDefault();
       depth = 0;
       setDragging(false);
-      const dropped = [...(e.dataTransfer?.files ?? [])];
-      const backup = dropped.find((f) => /\.rwbackup$/i.test(f.name));
-      const readable = dropped.filter((f) => f.type.startsWith('image/') || /\.(csv|tsv|txt|xlsx|xlsm|xls|docx|docm|doc|pdf)$/i.test(f.name));
-      const other = dropped.filter((f) => f !== backup && !readable.includes(f));
-      if (other.length)
-        setToast(`Cannot read ${other.map((f) => f.name).join(', ')}. Use CSV, Excel, Word, PDF, an image or a backup file.`);
-      if (readable.length) {
-        setIncoming((q) => [...q, ...readable]);
-        location.hash = '/import';
-      } else if (backup) {
-        setRestoreFile(backup);
-        location.hash = '/settings';
-      }
+      addFiles([...(e.dataTransfer?.files ?? [])]);
     };
     window.addEventListener('dragenter', enter);
     window.addEventListener('dragleave', leave);
@@ -90,7 +116,7 @@ export function App() {
       window.removeEventListener('dragover', over);
       window.removeEventListener('drop', drop);
     };
-  }, []);
+  }, [addFiles]);
   const takeIncoming = useCallback(() => setIncoming((q) => q.slice(1)), []);
 
   useEffect(() => {
@@ -127,11 +153,11 @@ export function App() {
   }, []);
 
   const data = useMemo<Data | null>(() => {
-    if (!pupils || !groups || !cycles || !reports || !notes || !lessons || !templates || stored === undefined) return null;
+    if (!pupils || !groups || !cycles || !reports || !notes || !lessons || !samples || !templates || stored === undefined) return null;
     const sorted = [...cycles].sort((a, b) => b.date.localeCompare(a.date));
     const settings = mergeSettings(stored);
     return {
-      pupils, groups, cycles: sorted, reports, notes, lessons, templates,
+      pupils, groups, cycles: sorted, reports, notes, lessons, samples, templates,
       settings,
       scales: scalesWithDefaults(reports, settings.gradeScales),
       pupilMap: new Map(pupils.map((p) => [p.id, p])),
@@ -141,9 +167,10 @@ export function App() {
       go,
       toast: setToast,
       quickNote: (id) => setNoteFor(id ?? ''),
+      addFiles, learned, clearLearned: () => setLearned(null),
       incoming, takeIncoming, restoreFile, setRestoreFile,
     };
-  }, [pupils, groups, cycles, reports, notes, lessons, templates, stored, go, incoming, takeIncoming, restoreFile]);
+  }, [pupils, groups, cycles, reports, notes, lessons, samples, templates, stored, go, addFiles, learned, incoming, takeIncoming, restoreFile]);
 
   if (!data) return null;
   const page = route.split('?')[0];
@@ -195,7 +222,7 @@ export function App() {
           <div>
             <Icon name="down" size={30} />
             <h2>Drop to add</h2>
-            <p>Your iSAMS report template, class lists, past reports, grades, a screenshot or a backup. The app works out which is which, and nothing leaves this device.</p>
+            <p>Old reports you have written (Word, PDF or text) are read for your style straight away, with nothing to fill in. Your iSAMS report template, class lists, grades, screenshots and backups go where they belong. Nothing leaves this device.</p>
           </div>
         </div>
       )}

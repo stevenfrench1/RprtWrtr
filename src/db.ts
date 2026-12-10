@@ -10,6 +10,7 @@ import {
   type Note,
   type Pupil,
   type Report,
+  type Sample,
   rules,
 } from './types';
 
@@ -20,6 +21,7 @@ class DB extends Dexie {
   reports!: Table<Report, string>;
   notes!: Table<Note, string>;
   lessons!: Table<Lesson, string>;
+  samples!: Table<Sample, string>;
   settings!: Table<{ key: string; value: unknown }, string>;
   templates!: Table<IsamsTemplate, string>;
 
@@ -36,6 +38,8 @@ class DB extends Dexie {
     });
     // iSAMS report templates, kept whole so exports can fill the original file.
     this.version(2).stores({ templates: 'id, key, cycleId' });
+    // Past reports kept only as examples of the teacher's writing.
+    this.version(3).stores({ samples: 'id, batch' });
   }
 }
 
@@ -43,7 +47,7 @@ export const db = new DB();
 export const uid = () => crypto.randomUUID();
 export const today = () => new Date().toISOString().slice(0, 10);
 
-export const TABLES = ['pupils', 'groups', 'cycles', 'reports', 'notes', 'lessons', 'settings', 'templates'] as const;
+export const TABLES = ['pupils', 'groups', 'cycles', 'reports', 'notes', 'lessons', 'samples', 'settings', 'templates'] as const;
 
 export function mergeSettings(stored: unknown): AppSettings {
   const s = (stored ?? {}) as Partial<AppSettings>;

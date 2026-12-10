@@ -28,8 +28,12 @@ export interface PromptInput {
   subject: string;
   cycleName: string;
   limit: Limit;
+  /** The teacher's usual length, in the limit's unit (0 or absent if not known). */
+  usual?: number;
   voice: Voice;
   fingerprint: string[];
+  /** Phrases that recur across the teacher's own reports. */
+  habits?: string[];
   exemplars: { text: string; pupil?: Pupil }[];
   lessons: { before: string; after: string; pupil?: Pupil }[];
   briefs: PupilBrief[];
@@ -91,6 +95,11 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
   if (v.favourites.trim()) L.push(`Turns of phrase that are mine (use sparingly, never more than one per report): ${v.favourites.trim()}`);
   if (v.extra.trim()) L.push(`Other habits: ${v.extra.trim()}`);
   for (const f of input.fingerprint) L.push(f);
+  const habits = input.habits ?? [];
+  if (habits.length)
+    L.push(
+      `Phrases that recur across my reports and are part of how I sound: ${habits.map((h) => `"${h}"`).join('; ')}. Use them where they fit what you are saying, but not all in one report and not in the same place every time.`,
+    );
   L.push('</my_voice>', '');
 
   if (input.exemplars.length) {
@@ -117,12 +126,24 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
   }
 
   const chars = r.unit === 'chars';
-  const lo = r.min || Math.round(r.max * (chars ? 0.75 : 0.8));
-  const hi = chars && !r.min ? Math.round(r.max * 0.95) : r.max;
+  let lo = r.min || Math.round(r.max * (chars ? 0.75 : 0.8));
+  let hi = chars && !r.min ? Math.round(r.max * 0.95) : r.max;
+  // Where my own reports run shorter than this, my usual length is part of my voice: keep near it, never under the minimum.
+  const usual = input.usual && input.usual < hi ? input.usual : 0;
+  if (usual) {
+    lo = Math.max(r.min, Math.round(usual * 0.85));
+    hi = Math.min(r.max, Math.max(lo + Math.round(usual * 0.1), Math.round(usual * 1.15)));
+  }
   const per = r.spaces ? 6 : 5; // characters to a word, with and without the spaces counted
+  const unitWord = chars ? 'characters' : 'words';
+  const mineLen = !usual
+    ? ''
+    : usual < r.min
+      ? ` My own reports usually run shorter (about ${usual} ${unitWord}); reach the minimum with more from my notes, not with padding, and stay near it.`
+      : ` That is close to my usual length of about ${usual} ${unitWord}.`;
   const length = chars
-    ? `Each report should be between ${lo} and ${hi} characters ${r.spaces ? 'including' : 'not counting'} spaces (roughly ${Math.round(lo / per)} to ${Math.round(hi / per)} words). The school's system will not take more than ${r.hard} characters, so that is an absolute ceiling; count carefully, because a report that is too long cannot be used.`
-    : `Each report should be between ${lo} and ${hi} words, and never more than ${r.hard}.`;
+    ? `Each report should be between ${lo} and ${hi} characters ${r.spaces ? 'including' : 'not counting'} spaces (roughly ${Math.round(lo / per)} to ${Math.round(hi / per)} words).${mineLen} The school's system will not take more than ${r.hard} characters, so that is an absolute ceiling; count carefully, because a report that is too long cannot be used.`
+    : `Each report should be between ${lo} and ${hi} words, and never more than ${r.hard}.${mineLen}`;
   const bannedMine = v.banned
     .split(/[\n,;]/)
     .map((s) => s.trim())
@@ -137,7 +158,7 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
     '',
     `Continuity. Where I have given the target from the last report, say how the pupil has got on with it. If I have given my judgement on it, keep to that judgement and use any detail I added; if I have not, judge from my notes and grades, and if they do not show it, leave it out rather than guess. Where a grade has risen or fallen since the last report and it matters, say so in words rather than reciting the grades. Do not reuse wording from the earlier report; a parent may read the two side by side.`,
     '',
-    `Variety. These reports go home together and are compared in the car park. No two should open the same way or follow the same skeleton, and a phrase used in one should not turn up in another. Where my own habits above are fixed (how I open, how I close), keep to them and find the variety in what comes next.`,
+    `Variety. These reports go home together and are compared in the car park. No two should open the same way or follow the same skeleton, and a phrase used in one should not turn up in another${habits.length ? ', apart from the recurring phrases of mine listed above, used sparingly' : ''}. Where my own habits above are fixed (how I open, how I close), keep to them and find the variety in what comes next.`,
     '',
     `Sounding like a person. Write plain, exact sentences of uneven length. Readers now recognise machine-written prose, and these give it away: lists of three adjectives or virtues; sentences balanced as "not only X but also Y"; a closing sentence that sums up what was just said; long dashes; and words such as ${tells.join(', ')}. Avoid all of them.${bannedMine.length ? ` I also never write: ${bannedMine.join('; ')}.` : ''}`,
     '',

@@ -26,13 +26,14 @@ const report = (over: Partial<Report>): Report => ({
 });
 
 const data = (reports: Report[], extra: Partial<Data> = {}): Data => ({
-  pupils: [ada, tom], groups: [], cycles: [autumn, summer, lent], reports, notes: [], lessons: [], templates: [],
+  pupils: [ada, tom], groups: [], cycles: [autumn, summer, lent], reports, notes: [], lessons: [], samples: [], templates: [],
   settings: DEFAULT_SETTINGS,
   scales: scalesWithDefaults(reports, (extra.settings ?? DEFAULT_SETTINGS).gradeScales),
   pupilMap: new Map([ada, tom].map((p) => [p.id, p])), groupMap: new Map(),
   cycleMap: new Map([autumn, summer, lent].map((c) => [c.id, c])),
   current: autumn, go: () => {}, toast: () => {}, quickNote: () => {},
   incoming: [], takeIncoming: () => {}, restoreFile: null, setRestoreFile: () => {},
+  addFiles: () => {}, learned: null, clearLearned: () => {},
   ...extra,
 });
 
