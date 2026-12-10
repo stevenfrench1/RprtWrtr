@@ -40,11 +40,12 @@ const median = (xs: number[]) => {
 };
 
 /** How long the teacher's reports usually are, in the unit of the cycle's limit. */
-export function usualLength(items: Writing[], kind: Kind, unit: Limit['unit']): number {
+export function usualLength(items: Writing[], kind: Kind, unit: Limit['unit'], spaces = true): number {
   const same = items.filter((w) => w.kind === kind);
   const src = (same.length >= 3 ? same : items).filter((w) => w.raw.trim().length > 80);
   if (src.length < 3) return 0;
-  return median(src.map((w) => (unit === 'chars' ? w.raw.trim().length : wordCount(w.raw))));
+  const size = (t: string) => (unit === 'words' ? wordCount(t) : spaces ? t.trim().length : t.replace(/\s/g, '').length);
+  return median(src.map((w) => size(w.raw)));
 }
 
 // Words too common to make a phrase someone's own.

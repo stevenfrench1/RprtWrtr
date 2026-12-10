@@ -117,9 +117,18 @@ describe('learning the style', () => {
       exemplars: pickExemplars(writing, 'subject', 'English', usual).map((w) => ({ text: w.raw })), lessons: [], briefs: [], everyone: [], hideWords: '',
     });
     expect(prompt).toContain('"is secure in"');
-    expect(prompt).toContain(`keep close to my usual length of about ${usual} characters`);
+    expect(prompt).toContain(`Each report should be between ${Math.round(usual * 0.85)} and ${Math.round(usual * 1.15)} characters`);
+    expect(prompt).toContain(`That is close to my usual length of about ${usual} characters`);
     expect(prompt).toContain('apart from the recurring phrases of mine');
     expect(prompt).not.toMatch(/Tamsin|Ravi|Gwilym|Oluwaseun|Ines|Bartek/);
     expect(masker.leaks()).toEqual([]);
+  });
+  it('never takes a draft under the cycle’s minimum to match a shorter habit', () => {
+    const { prompt } = buildPrompt({
+      kind: 'subject', subject: 'English', cycleName: 'Michaelmas 2026', limit: { unit: 'chars', min: 600, max: 850, hard: 900 }, usual: 200,
+      voice: DEFAULT_SETTINGS.voice, fingerprint: [], exemplars: [], lessons: [], briefs: [], everyone: [], hideWords: '',
+    });
+    expect(prompt).toMatch(/Each report should be between 600 and \d+ characters/);
+    expect(prompt).toContain('My own reports usually run shorter (about 200 characters)');
   });
 });

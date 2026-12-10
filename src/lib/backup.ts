@@ -43,10 +43,18 @@ export async function decrypt(file: string, pass: string) {
   }
 }
 
+// Stored files (iSAMS templates) are bytes, which JSON cannot hold; they travel as base64.
+const toJson = (_k: string, v: unknown) =>
+  v instanceof ArrayBuffer || v instanceof Uint8Array ? { $bytes: b64(v) } : v;
+const fromJson = (_k: string, v: unknown) =>
+  v && typeof v === 'object' && typeof (v as { $bytes?: unknown }).$bytes === 'string' ? unb64((v as { $bytes: string }).$bytes).buffer : v;
+export const dumpJson = (dump: unknown) => JSON.stringify(dump, toJson);
+export const parseDump = (json: string) => JSON.parse(json, fromJson) as Record<string, unknown[]>;
+
 export async function makeBackup(pass: string) {
   const dump: Record<string, unknown[]> = {};
   for (const t of TABLES) dump[t] = await db.table(t).toArray();
-  const blob = new Blob([await encrypt(JSON.stringify(dump), pass)], { type: 'application/json' });
+  const blob = new Blob([await encrypt(dumpJson(dump), pass)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `rprtwrtr-backup-${today()}.rwbackup`;
@@ -56,7 +64,7 @@ export async function makeBackup(pass: string) {
 }
 
 export async function restoreBackup(file: File, pass: string) {
-  const dump = JSON.parse(await decrypt(await file.text(), pass)) as Record<string, unknown[]>;
+  const dump = parseDump(await decrypt(await file.text(), pass));
   await db.transaction('rw', TABLES.map((t) => db.table(t)), async () => {
     for (const t of TABLES) {
       await db.table(t).clear();

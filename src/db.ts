@@ -5,11 +5,13 @@ import {
   type AppSettings,
   type Cycle,
   type Group,
+  type IsamsTemplate,
   type Lesson,
   type Note,
   type Pupil,
   type Report,
   type Sample,
+  rules,
 } from './types';
 
 class DB extends Dexie {
@@ -21,6 +23,7 @@ class DB extends Dexie {
   lessons!: Table<Lesson, string>;
   samples!: Table<Sample, string>;
   settings!: Table<{ key: string; value: unknown }, string>;
+  templates!: Table<IsamsTemplate, string>;
 
   constructor() {
     super('rprtwrtr');
@@ -33,8 +36,10 @@ class DB extends Dexie {
       lessons: 'id',
       settings: 'key',
     });
+    // iSAMS report templates, kept whole so exports can fill the original file.
+    this.version(2).stores({ templates: 'id, key, cycleId' });
     // Past reports kept only as examples of the teacher's writing.
-    this.version(2).stores({ samples: 'id, batch' });
+    this.version(3).stores({ samples: 'id, batch' });
   }
 }
 
@@ -42,13 +47,15 @@ export const db = new DB();
 export const uid = () => crypto.randomUUID();
 export const today = () => new Date().toISOString().slice(0, 10);
 
-export const TABLES = ['pupils', 'groups', 'cycles', 'reports', 'notes', 'lessons', 'samples', 'settings'] as const;
+export const TABLES = ['pupils', 'groups', 'cycles', 'reports', 'notes', 'lessons', 'samples', 'settings', 'templates'] as const;
 
 export function mergeSettings(stored: unknown): AppSettings {
   const s = (stored ?? {}) as Partial<AppSettings>;
   return {
     ...DEFAULT_SETTINGS,
     ...s,
+    // Templates saved before they had minimums and options are filled in here.
+    templates: (s.templates ?? DEFAULT_SETTINGS.templates).map((t) => ({ ...t, limits: rules(t.limits) })),
     voice: { ...DEFAULT_SETTINGS.voice, ...(s.voice ?? {}) },
     exportCfg: { ...DEFAULT_SETTINGS.exportCfg, ...(s.exportCfg ?? {}) },
   };
@@ -60,7 +67,7 @@ export async function saveSettings(patch: Partial<AppSettings>) {
 }
 
 export function newCycle(name: string, date = today(), current = false, limits = DEFAULT_LIMITS): Cycle {
-  return { id: uid(), name, date, current, limits: structuredClone(limits) };
+  return { id: uid(), name, date, current, limits: rules(structuredClone(limits)) };
 }
 
 export async function setCurrentCycle(id: string) {
@@ -70,7 +77,7 @@ export async function setCurrentCycle(id: string) {
   });
 }
 
-export function blankReport(cycleId: string, pupilId: string, group: Group, author: string): Report {
+export function blankReport(cycleId: string, pupilId: string, group: Group, author: string, grades: string[] = []): Report {
   return {
     id: uid(),
     cycleId,
@@ -80,7 +87,7 @@ export function blankReport(cycleId: string, pupilId: string, group: Group, auth
     subject: group.subject,
     author,
     mine: true,
-    grades: {},
+    grades: Object.fromEntries(grades.map((g) => [g, ''])),
     text: '',
     aiDraft: '',
     query: '',
@@ -90,12 +97,12 @@ export function blankReport(cycleId: string, pupilId: string, group: Group, auth
   };
 }
 
-/** Make sure every pupil in the set has a report of mine for this cycle. */
-export async function ensureReports(cycleId: string, group: Group, author: string) {
+/** Make sure every pupil in the set has a report of mine for this cycle, carrying the cycle's grade headings. */
+export async function ensureReports(cycleId: string, group: Group, author: string, grades: string[] = []) {
   const existing = await db.reports.where('cycleId').equals(cycleId).toArray();
   const have = new Set(existing.filter((r) => r.mine && r.groupId === group.id).map((r) => r.pupilId));
   const missing = group.pupilIds.filter((id) => !have.has(id));
-  if (missing.length) await db.reports.bulkAdd(missing.map((id) => blankReport(cycleId, id, group, author)));
+  if (missing.length) await db.reports.bulkAdd(missing.map((id) => blankReport(cycleId, id, group, author, grades)));
 }
 
 export async function wipeAll() {

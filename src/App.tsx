@@ -6,16 +6,18 @@ import { Home } from './pages/Home';
 import { ImportPage } from './pages/Import';
 import { ExportPage } from './pages/Export';
 import { NotesPage } from './pages/Notes';
+import { ProgressPage } from './pages/Progress';
 import { PupilsPage } from './pages/Pupils';
 import { SettingsPage } from './pages/Settings';
 import { VoicePage } from './pages/Voice';
 import { Write } from './pages/Write';
-import { fullName } from './types';
+import { fullName, type Kind } from './types';
 import { byName, DataCtx, Dialog, Field, Icon, type Data } from './ui';
 
 const NAV: [string, string, string][] = [
   ['home', 'Home', 'home'],
   ['write', 'Write', 'pen'],
+  ['progress', 'Progress', 'chart'],
   ['notes', 'Notes', 'note'],
   ['pupils', 'Pupils and sets', 'people'],
   ['voice', 'My voice', 'voice'],
@@ -30,6 +32,8 @@ export interface Sel {
   cycleId: string;
   groupId: string;
   pupilId: string;
+  /** The report type chosen on the Write screen, kept even when that type has no sets yet. */
+  kind?: Kind;
 }
 
 export function App() {
@@ -40,6 +44,7 @@ export function App() {
   const notes = useLiveQuery(() => db.notes.toArray());
   const lessons = useLiveQuery(() => db.lessons.toArray());
   const samples = useLiveQuery(() => db.samples.toArray());
+  const templates = useLiveQuery(() => db.templates.toArray());
   const stored = useLiveQuery(async () => (await db.settings.get('app'))?.value ?? null);
 
   const [route, setRoute] = useState(() => location.hash.slice(2) || 'home');
@@ -114,7 +119,14 @@ export function App() {
   const takeIncoming = useCallback(() => setIncoming((q) => q.slice(1)), []);
 
   useEffect(() => {
-    const h = () => setRoute(location.hash.slice(2) || 'home');
+    // A link such as #/write?cycle=…&group=… opens that set.
+    const h = () => {
+      const r = location.hash.slice(2) || 'home';
+      setRoute(r);
+      const q = new URLSearchParams(r.split('?')[1] ?? '');
+      if (q.get('group') || q.get('cycle')) setSel({ cycleId: q.get('cycle') ?? '', groupId: q.get('group') ?? '', pupilId: '' });
+    };
+    h();
     window.addEventListener('hashchange', h);
     return () => window.removeEventListener('hashchange', h);
   }, []);
@@ -140,10 +152,10 @@ export function App() {
   }, []);
 
   const data = useMemo<Data | null>(() => {
-    if (!pupils || !groups || !cycles || !reports || !notes || !lessons || !samples || stored === undefined) return null;
+    if (!pupils || !groups || !cycles || !reports || !notes || !lessons || !samples || !templates || stored === undefined) return null;
     const sorted = [...cycles].sort((a, b) => b.date.localeCompare(a.date));
     return {
-      pupils, groups, cycles: sorted, reports, notes, lessons, samples,
+      pupils, groups, cycles: sorted, reports, notes, lessons, samples, templates,
       settings: mergeSettings(stored),
       pupilMap: new Map(pupils.map((p) => [p.id, p])),
       groupMap: new Map(groups.map((g) => [g.id, g])),
@@ -155,7 +167,7 @@ export function App() {
       addFiles, learned, clearLearned: () => setLearned(null),
       incoming, takeIncoming, restoreFile, setRestoreFile,
     };
-  }, [pupils, groups, cycles, reports, notes, lessons, samples, stored, go, addFiles, learned, incoming, takeIncoming, restoreFile]);
+  }, [pupils, groups, cycles, reports, notes, lessons, samples, templates, stored, go, addFiles, learned, incoming, takeIncoming, restoreFile]);
 
   if (!data) return null;
   const page = route.split('?')[0];
@@ -192,6 +204,7 @@ export function App() {
         <main className="main">
           {page === 'home' && <Home setSel={setSel} />}
           {page === 'write' && <Write sel={sel} setSel={setSel} />}
+          {page === 'progress' && <ProgressPage sel={sel} setSel={setSel} />}
           {page === 'notes' && <NotesPage />}
           {page === 'pupils' && <PupilsPage />}
           {page === 'voice' && <VoicePage />}
@@ -206,7 +219,7 @@ export function App() {
           <div>
             <Icon name="down" size={30} />
             <h2>Drop to add</h2>
-            <p>Past reports you have written (Word, PDF or text) are read for your style straight away; nothing to fill in. Class lists, grades, iSAMS files, screenshots and backups go where they belong. Nothing leaves this device.</p>
+            <p>Old reports you have written (Word, PDF or text) are read for your style straight away, with nothing to fill in. Your iSAMS report template, class lists, grades, screenshots and backups go where they belong. Nothing leaves this device.</p>
           </div>
         </div>
       )}
