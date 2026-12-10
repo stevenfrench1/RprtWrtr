@@ -259,6 +259,8 @@ const DETAIL: Record<string, keyof TemplateRow | 'meta'> = {
   form: 'form', tutorgroup: 'form', txtform: 'form',
   year: 'year', ncyear: 'year', yeargroup: 'year', intncyear: 'year',
   progress: 'meta', status: 'meta', fullname: 'meta', name: 'meta', set: 'meta', setcode: 'meta',
+  // iSAMS's own bookkeeping: the report it already holds for the pupil, and that report's version.
+  tblreportstoreid: 'store', reportstoreid: 'store', intversion: 'version',
 };
 const ID_HEADS = new Set(['schoolid', 'pupilid', 'txtschoolid', 'studentid']);
 
