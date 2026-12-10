@@ -254,6 +254,13 @@ export interface TemplateRow {
   /** What the file held in each field column when it was loaded, by column letter. */
   values: Record<string, string>;
   pupilId?: string;
+  /**
+   * iSAMS's ID for the report it already held for this pupil when the file was downloaded
+   * (tblReportStoreID): blank when it held none, missing when the file has no such column.
+   */
+  store?: string;
+  /** The version of that report the file carries (intVersion). iSAMS skips a row whose version is older than its own. */
+  version?: string;
 }
 
 export interface TemplateSheet {

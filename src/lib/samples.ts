@@ -66,13 +66,18 @@ function dateIn(name: string) {
   return '';
 }
 
+const bareName = (file: string) => file.replace(/\.[a-z0-9]+$/i, '').replace(/[_+]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** The month or term a file name dates itself to ("Y9 Dec-2425 Notes" is December 2024), or '' if it gives none or only a year. */
+export const termOf = (file: string) => dateIn(bareName(file)) || dateIn(cycleFromName(file));
+
 /** What a file name says about the reports in it: "L6th Short Reports Dec 2023 - SF" and the like. */
 export function fromFileName(file: string) {
-  const name = file.replace(/\.[a-z0-9]+$/i, '').replace(/[_+]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const name = bareName(file);
   const level =
     name.match(/\b(\d(?:st|nd|rd|th)\s+(?:Form|Year)|[LU]\s?(?:6(?:th)?|VI)|(?:Lower|Upper)\s+Sixth|Sixth\s+Form|Year\s*\d{1,2}|Yr\s*\d{1,2}|Shell|Remove|Prep)\b/i)?.[1] ?? '';
   // An academic year written as one ("Dec-2324", "June2324") is read for the half of the year the month falls in.
-  let date = dateIn(name) || dateIn(cycleFromName(file));
+  let date = termOf(file);
   if (!date) {
     const y = name.match(/\b(20\d{2})\b/);
     if (y) date = `${y[1]}-06-01`;

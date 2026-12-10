@@ -1,11 +1,11 @@
 import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, type Sample } from '../types';
+import { DEFAULT_SETTINGS, type Cycle, type Sample } from '../types';
 import type { Data } from '../ui';
-import { myWriting } from './brief';
+import { myWriting, pastNotes } from './brief';
 import { docxLines, type Line } from './docs';
 import { buildPrompt } from './prompt';
-import { deName, findName, fromFileName, looksLikeProse, mainSubject, pairKey, pairNotes, readNotes, readSamples, textLines } from './samples';
+import { deName, findName, fromFileName, looksLikeProse, mainSubject, pairKey, pairNotes, readNotes, readSamples, termOf, textLines } from './samples';
 import { fingerprint, neutraliseName, pickExemplars, recurringPhrases, usualLength, type Writing } from './voice';
 
 // Invented reports in the shape teachers keep them: one paragraph per pupil, first name only, no headings.
@@ -201,5 +201,36 @@ describe('dates and year groups in file names', () => {
   it('reads an academic year written as one', () => {
     expect(fromFileName('Y9_Dec-2425.docx').date).toBe('2024-12-01');
     expect(fromFileName('L6 English June2425.docx')).toMatchObject({ level: 'L6', date: '2025-06-01' });
+  });
+});
+
+describe('files of notes dropped into the app', () => {
+  const cycle = (name: string, date: string, current = false): Cycle => ({ id: name, name, date, current, limits: {} as Cycle['limits'] });
+  const now = cycle('Grade Sheet 2026 Autumn2', '2026-12-10', true);
+  const cycles = [cycle('Summer 2026', '2026-07-01'), cycle('Grade Sheet 2026 Autumn1', '2026-10-20'), now];
+
+  it('reads the month or term a file name gives, and nothing from a year alone', () => {
+    expect(termOf('Y9 Dec-2425 Notes.docx')).toBe('2024-12-01');
+    expect(termOf('Fifth Form notes Autumn 2026.docx')).toBe('2026-12-01');
+    expect(termOf('Fifth Form notes 2026.docx')).toBe('');
+    expect(termOf('5th Form Notes.docx')).toBe('');
+  });
+  it('files notes for the cycle being written on each pupil, and keeps older ones in My voice', () => {
+    expect(pastNotes('5th Form Notes.docx', cycles)).toBe(false);
+    expect(pastNotes('Fifth Form notes Dec 2026.docx', cycles)).toBe(false);
+    expect(pastNotes('Fifth Form notes 2026.pdf', cycles)).toBe(false);
+    expect(pastNotes('Y9 Dec-2425 Notes.docx', cycles)).toBe(true);
+    expect(pastNotes('Notes Oct 2026.txt', cycles)).toBe(true);
+  });
+  it('goes by the newest cycle when none is marked current', () => {
+    expect(pastNotes('Notes Sep 2026.docx', cycles.map((c) => ({ ...c, current: false })))).toBe(true);
+    expect(pastNotes('Notes Nov 2026.docx', cycles.map((c) => ({ ...c, current: false })))).toBe(false);
+  });
+  it('with no earlier cycle, takes the cycle to have begun four months before it falls due', () => {
+    expect(pastNotes('Y9 Dec-2425 Notes.docx', [now])).toBe(true);
+    expect(pastNotes('Notes Nov 2026.docx', [now])).toBe(false);
+  });
+  it('keeps every notes file in My voice while there is no cycle to file it under', () => {
+    expect(pastNotes('5th Form Notes.docx', [])).toBe(true);
   });
 });
