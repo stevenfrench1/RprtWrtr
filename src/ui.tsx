@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Dir } from './lib/progress';
-import { VERDICT_LABEL, type AppSettings, type Cycle, type Group, type Lesson, type Note, type Pupil, type Report, type Verdict } from './types';
+import { VERDICT_LABEL, type AppSettings, type Cycle, type Group, type IsamsTemplate, type Lesson, type Note, type Pupil, type Report, type Verdict } from './types';
 
 export interface Data {
   pupils: Pupil[];
@@ -9,6 +9,8 @@ export interface Data {
   reports: Report[];
   notes: Note[];
   lessons: Lesson[];
+  /** Report templates downloaded from iSAMS, kept to be filled in for upload. */
+  templates: IsamsTemplate[];
   settings: AppSettings;
   pupilMap: Map<string, Pupil>;
   groupMap: Map<string, Group>;

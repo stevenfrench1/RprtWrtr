@@ -26,7 +26,7 @@ const report = (over: Partial<Report>): Report => ({
 });
 
 const data = (reports: Report[], extra: Partial<Data> = {}): Data => ({
-  pupils: [ada, tom], groups: [], cycles: [autumn, summer, lent], reports, notes: [], lessons: [],
+  pupils: [ada, tom], groups: [], cycles: [autumn, summer, lent], reports, notes: [], lessons: [], templates: [],
   settings: DEFAULT_SETTINGS,
   pupilMap: new Map([ada, tom].map((p) => [p.id, p])), groupMap: new Map(),
   cycleMap: new Map([autumn, summer, lent].map((c) => [c.id, c])),

@@ -177,7 +177,10 @@ export function runChecks(text: string, ctx: CheckCtx): Issue[] {
   const m = measure(t, r);
   if (m.state === 'over') add('length', 'error', `Over the hard limit: ${m.n} of ${m.hard} ${m.unit}; iSAMS would not take it`);
   else if (m.state === 'long') add('long', 'warn', `Over the maximum: ${m.n} of ${m.max} ${m.unit} (hard limit ${m.hard})`);
-  else if (m.state === 'short') add('short', 'warn', `Under the minimum: ${m.n} of at least ${m.min} ${m.unit}`);
+  else if (m.state === 'short')
+    r.hardMin
+      ? add('length', 'error', `Under the minimum iSAMS accepts: ${m.n} of at least ${m.min} ${m.unit}`)
+      : add('short', 'warn', `Under the minimum: ${m.n} of at least ${m.min} ${m.unit}`);
   else if (!m.min && m.n < m.max * 0.4) add('short', 'info', `Short for this cycle: ${m.n} of ${m.max} ${m.unit}`);
   if (!r.paragraphs && /\n/.test(t)) add('paras', 'warn', 'Has a line break; this cycle asks for a single paragraph');
 

@@ -3,6 +3,7 @@ import type { Sel } from '../App';
 import { loadDemo } from '../lib/demo';
 import { KIND_LABEL, KINDS, rules, ruleSummary, type Cycle } from '../types';
 import { Icon, useData } from '../ui';
+import { closing } from './Template';
 import { CycleDialog } from './Cycle';
 
 export function Home({ setSel }: { setSel: (s: Sel) => void }) {
@@ -78,12 +79,20 @@ export function Home({ setSel }: { setSel: (s: Sel) => void }) {
                 const total = g.pupilIds.length;
                 const fin = rs.filter((r) => r.status === 'final').length;
                 const dr = rs.filter((r) => r.status === 'draft').length;
+                const tpl = d.templates.find((t) => t.cycleId === c.id && t.sheets.some((s) => s.groupId === g.id));
+                const shut = tpl ? closing(tpl.info.end) : null;
                 return (
                   <div key={g.id} className="card stack">
                     <div className="spread">
                       <h2>{g.name}</h2>
                       {g.subject && <span className="pill">{g.subject}</span>}
                     </div>
+                    {tpl && (
+                      <div className="spread">
+                        <span className="small muted">From the iSAMS template{shut?.text ? <> · <span className={shut.level ? `pill ${shut.level}` : ''}>{shut.text}</span></> : null}</span>
+                        <button className="btn ghost sm" onClick={() => d.go('export')}><Icon name="up" size={13} /> iSAMS file</button>
+                      </div>
+                    )}
                     <div className="bar"><i style={{ width: `${(fin / Math.max(total, 1)) * 100}%` }} /><i className="d" style={{ width: `${(dr / Math.max(total, 1)) * 100}%` }} /></div>
                     <div className="spread">
                       <span className="muted small">{fin} final · {dr} in draft · {Math.max(total - fin - dr, 0)} to start</span>

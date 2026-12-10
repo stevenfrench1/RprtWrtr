@@ -65,6 +65,7 @@ export function SettingsPage() {
                     const n = d.reports.filter((r) => r.cycleId === c.id).length;
                     if (!confirm(`Delete "${c.name}"${n ? ` and its ${n} reports` : ''}? This cannot be undone.`)) return;
                     await db.reports.bulkDelete(d.reports.filter((r) => r.cycleId === c.id).map((r) => r.id));
+                    await db.templates.bulkDelete(d.templates.filter((t) => t.cycleId === c.id).map((t) => t.id));
                     await db.cycles.delete(c.id);
                   }}><Icon name="trash" size={14} /></button>
               </span>

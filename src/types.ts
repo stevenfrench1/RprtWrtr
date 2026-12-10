@@ -42,6 +42,8 @@ export interface Limit {
   max: number;
   /** The fewest; below it the length check turns amber. 0 means no minimum. */
   min?: number;
+  /** Whether going under the minimum blocks marking final, as when an iSAMS template requires a minimum length. Defaults to false. */
+  hardMin?: boolean;
   /** The absolute cut-off, what iSAMS will take. Past it a report cannot be marked final. Defaults to max. */
   hard?: number;
   /** Whether spaces count towards a character limit. Defaults to true. */
@@ -69,6 +71,7 @@ export function rule(l?: Partial<Limit>): Rule {
     unit: l?.unit === 'words' ? 'words' : 'chars',
     max,
     min: Math.min(max, Math.max(0, whole(l?.min, 0))),
+    hardMin: l?.hardMin ?? false,
     hard: Math.max(max, whole(l?.hard, max)),
     spaces: l?.spaces ?? true,
     on: l?.on ?? true,
@@ -106,6 +109,8 @@ export interface Cycle {
   date: string; // ISO date the cycle is due or was published; used for ordering
   current: boolean;
   limits: Record<Kind, Limit>;
+  /** The report cycle's ID in iSAMS, when the cycle came from an iSAMS template. */
+  isamsId?: string;
 }
 
 export type Status = 'todo' | 'draft' | 'final';
@@ -189,6 +194,77 @@ export interface ExportCfg {
   finalOnly: boolean;
   /** Column headings taken from the school's own iSAMS upload template; when set, exports follow it exactly. */
   template?: { name: string; headers: string[]; mapping: Record<string, string> };
+}
+
+/** One column of an iSAMS template that takes something from the teacher. */
+export interface TemplateField {
+  col: string; // column letter in the sheet
+  title: string;
+  role: 'comment' | 'grade';
+  min: number; // length limits on a comment, from the template's own rule (0 = none)
+  max: number;
+  required: boolean;
+  options: string[]; // the template's dropdown values, for a grade
+  numeric: boolean;
+  numMin?: number;
+  numMax?: number;
+  prompt: string;
+  meta: string[]; // iSAMS's hidden IDs above the heading
+}
+
+export interface TemplateRow {
+  row: number; // row number in the sheet
+  isamsId: string;
+  forename: string;
+  preferred: string;
+  surname: string;
+  gender: string;
+  house: string;
+  form: string;
+  year: string;
+  /** What the file held in each field column when it was loaded, by column letter. */
+  values: Record<string, string>;
+  pupilId?: string;
+}
+
+export interface TemplateSheet {
+  name: string;
+  path: string; // the worksheet's part inside the file
+  group: string;
+  kind: Kind;
+  subject: string;
+  fields: TemplateField[];
+  rows: TemplateRow[];
+  groupId?: string;
+}
+
+export interface TemplateInfo {
+  title: string;
+  teacher: string;
+  cycleName: string;
+  cycleId: string;
+  start: string;
+  end: string;
+  printing: string;
+  downloaded: string;
+  reportType: string;
+  staffCode: string;
+  stamp: string;
+}
+
+/** A report template downloaded from iSAMS, kept whole so the export can fill it in place. */
+export interface IsamsTemplate {
+  id: string;
+  /** Same cycle, report type and teacher in iSAMS: a later download of it replaces this one. */
+  key: string;
+  fileName: string;
+  bytes: ArrayBuffer;
+  info: TemplateInfo;
+  sheets: TemplateSheet[];
+  cycleId: string;
+  loadedAt: number;
+  /** What the last download from the app put in each cell, to show what has changed since. */
+  sent?: { at: number; cells: Record<string, string> };
 }
 
 /** A named set of rules for the three report types, applied when a cycle starts (for example interim or end of year). */

@@ -12,7 +12,7 @@ const ottilie = pupil('2', 'Ottilie', 'Farrow', 'f');
 describe('cycle settings', () => {
   it('reads limits saved before templates had options as they behaved then', () => {
     expect(rule({ unit: 'chars', max: 900 })).toEqual({
-      unit: 'chars', max: 900, min: 0, hard: 900, spaces: true, on: true, target: 'warn', paragraphs: false, grades: '', guidance: '',
+      unit: 'chars', max: 900, min: 0, hardMin: false, hard: 900, spaces: true, on: true, target: 'warn', paragraphs: false, grades: '', guidance: '',
     });
     expect(sameRules({ subject: { unit: 'chars', max: 900 } }, { subject: rule({ unit: 'chars', max: 900 }) })).toBe(true);
   });

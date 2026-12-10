@@ -5,6 +5,7 @@ import { gradesBefore, lastTargetFor, notesFor, previousReports, subjectReports 
 import { measure, runChecks, worst, type Issue } from '../lib/checks';
 import { gradeChanges, targetOf } from '../lib/progress';
 import { looksPast } from '../lib/setup';
+import { fieldsFor } from '../lib/templates';
 import { learnLesson, personalise, phraseBank } from '../lib/voice';
 import { fullName, gradeList, KIND_LABEL, KINDS, knownAs, rules, ruleSummary, VERDICT_LABEL, type Cycle, type Group, type Kind, type Pupil, type Report, type Rule, type Verdict } from '../types';
 import { byName, Change, Commit, copyText, Icon, Seg, useData } from '../ui';
@@ -107,6 +108,11 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
           </>
         )}
         <div className="grow" />
+        {d.templates.some((t) => t.cycleId === cycle.id && t.sheets.some((s) => s.groupId === group.id)) && (
+          <button className="btn" onClick={() => d.go('export')} title="Fill in the iSAMS template with the reports marked final">
+            <Icon name="up" /> iSAMS file
+          </button>
+        )}
         <button className="btn ghost sm" onClick={() => setEditing('edit')} aria-label="Cycle settings"
           title={`${KIND_LABEL[kind]} reports in ${cycle.name}: ${ruleSummary(setup)}. Click to change the cycle's settings.`}>
           <Icon name="cog" size={15} />
@@ -208,7 +214,6 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
   const timer = useRef<number>(undefined);
   const latest = useRef(text);
   const m = measure(text.trim(), setup);
-  const gradeKeys = [...new Set([...gradeList(setup), ...Object.keys(r.grades)])];
   const notes = notesFor(d, r, cycle);
 
   const saved = useRef(r.text);
@@ -270,6 +275,9 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
     if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); props.move(-1); }
   };
   const setGrade = (k: string, v: string) => db.reports.update(r.id, { grades: { ...r.grades, [k]: v } });
+  // Grade columns from the iSAMS template come first, as dropdowns of the values iSAMS accepts.
+  const tfields = fieldsFor(d.templates, cycle.id, group.id).filter((f) => f.role === 'grade');
+  const gradeKeys = [...new Set([...tfields.map((f) => f.title), ...gradeList(setup), ...Object.keys(r.grades)])];
 
   return (
     <div className="desk" onKeyDown={keys}>
@@ -293,9 +301,22 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
         <div className="chips" style={{ marginTop: 14 }}>
           {gradeKeys.map((k) => {
             const v = r.grades[k] ?? '';
+            const f = tfields.find((x) => x.title === k);
+            if (f?.options.length) {
+              const hit = f.options.find((o) => o.toLowerCase() === v.trim().toLowerCase());
+              return (
+                <label key={k} className={`chip ${v && !hit ? 'bad' : ''}`} title={f.prompt || `One of ${f.options.join(', ')}`}><span>{k}</span>
+                  <select value={hit ?? v} onChange={(e) => setGrade(k, e.target.value)} aria-label={k}>
+                    <option value="">–</option>
+                    {v && !hit && <option value={v}>{v} (not accepted)</option>}
+                    {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
+                  </select>
+                </label>
+              );
+            }
             return (
-              <label key={k} className="chip"><span>{k}</span>
-                <input defaultValue={v} onBlur={(e) => e.target.value !== v && setGrade(k, e.target.value)} aria-label={k} />
+              <label key={k} className="chip" title={f?.prompt || undefined}><span>{k}</span>
+                <input key={v} defaultValue={v} onBlur={(e) => e.target.value !== v && setGrade(k, e.target.value)} aria-label={k} />
               </label>
             );
           })}
@@ -383,7 +404,7 @@ function LengthMeter({ m, setup }: { m: ReturnType<typeof measure>; setup: Rule 
         {m.min > 0 && <b style={{ left: at(m.min) }} />}
         {m.hard > m.max && <b style={{ left: at(m.max) }} />}
       </span>
-      <span className={`meter ${m.state}`}>{m.n} / {m.max} {unit}{m.state === 'over' ? ' · over the hard limit' : ''}</span>
+      <span className={`meter ${m.state}`}>{m.n} / {setup.hardMin && m.min ? `${m.min}–` : ''}{m.max} {unit}{m.state === 'over' ? ' · over the hard limit' : ''}</span>
     </span>
   );
 }
