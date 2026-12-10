@@ -1,4 +1,4 @@
-import { rule, type Cycle, type Group, type Kind, type Report } from '../types';
+import { rule, type Cycle, type Group, type Report } from '../types';
 import type { Data } from '../ui';
 import { analyse, chosen, gridText, type SheetRow } from './grades';
 import { buildPrompt, type PupilBrief } from './prompt';
@@ -37,14 +37,14 @@ export function myWriting(d: Data, skip: Set<string> = new Set()): Writing[] {
 /** What identifies a line of reports over time: the pupil, the kind of report and, for subject reports, the subject. */
 export type Strand = Pick<Report, 'pupilId' | 'kind' | 'subject'> & { id?: string };
 
-const when = (d: Data, r: Report) => d.cycleMap.get(r.cycleId)?.date ?? '';
+const when = (d: Pick<Data, 'cycleMap'>, r: Report) => d.cycleMap.get(r.cycleId)?.date ?? '';
 const cycleName = (d: Data, r: Report) => (d.cycleMap.get(r.cycleId)?.name ?? '').replace(/\s*\(demo\)/, '');
 
 /**
  * Every earlier report in this strand with something in it (text or grades), newest first.
  * Within a cycle my own report comes before a colleague's.
  */
-export function earlierReports(d: Data, r: Strand, cycle: Cycle): Report[] {
+export function earlierReports(d: Pick<Data, 'reports' | 'cycleMap'>, r: Strand, cycle: Cycle): Report[] {
   return d.reports
     .filter(
       (x) =>
@@ -56,7 +56,7 @@ export function earlierReports(d: Data, r: Strand, cycle: Cycle): Report[] {
 }
 
 /** Earlier reports in this strand that have text, newest first. */
-export function previousReports(d: Data, r: Strand, cycle: Cycle): Report[] {
+export function previousReports(d: Pick<Data, 'reports' | 'cycleMap'>, r: Strand, cycle: Cycle): Report[] {
   return earlierReports(d, r, cycle).filter((x) => x.text.trim());
 }
 
@@ -121,16 +121,31 @@ export function pastNotes(file: string, cycles: Cycle[]): boolean {
   return when <= start;
 }
 
-export function notesFor(d: Pick<Data, 'cycles' | 'notes'>, r: { pupilId: string; kind: Kind }, cycle: Cycle) {
-  // Notes since the last cycle before this one; tutor and house notes stay out of subject reports.
-  const prior = priorDate(d.cycles, cycle);
+export function notesFor(d: Pick<Data, 'reports' | 'cycleMap' | 'notes'>, r: Strand, cycle: Cycle) {
+  // Tutor and house notes stay out of subject reports.
+  const from = notesFrom(d, r, cycle);
   return d.notes
-    .filter((n) => n.pupilId === r.pupilId && n.date > prior && (r.kind !== 'subject' || !/^(tutor|house)$/i.test(n.context)))
+    .filter((n) => n.pupilId === r.pupilId && n.date > from && (r.kind !== 'subject' || !/^(tutor|house)$/i.test(n.context)))
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
+/**
+ * The date after which a pupil's notes count towards this report: that of the cycle of their last earlier report
+ * of this kind (in this subject, for a subject report), or failing that of any earlier report on them; '' if there
+ * is none, when every note counts. It goes by the pupil's own reports, so a cycle they had no report in (another
+ * year group's, or the demonstration set) does not hide notes written since.
+ */
+export function notesFrom(d: Pick<Data, 'reports' | 'cycleMap'>, r: Strand, cycle: Cycle): string {
+  const last = previousReports(d, r, cycle)[0];
+  if (last) return when(d, last);
+  return d.reports.reduce((m, x) => {
+    const w = when(d, x);
+    return x.pupilId === r.pupilId && (x.text.trim() || hasGrades(x)) && w < cycle.date && w > m ? w : m;
+  }, '');
+}
+
 /** The notes a finished report was written from: those on the pupil in its own cycle, and no later. */
-export function notesBehind(d: Pick<Data, 'cycleMap' | 'cycles' | 'notes'>, r: Report) {
+export function notesBehind(d: Pick<Data, 'reports' | 'cycleMap' | 'notes'>, r: Report) {
   const cycle = d.cycleMap.get(r.cycleId);
   return cycle ? notesFor(d, r, cycle).filter((n) => n.date <= cycle.date) : [];
 }

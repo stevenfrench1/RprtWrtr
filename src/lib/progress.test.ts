@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, type Cycle, type Pupil, type Report } from '../types';
+import { DEFAULT_SETTINGS, type Cycle, type Note, type Pupil, type Report } from '../types';
 import type { Data } from '../ui';
-import { earlierReports, lastTargetFor, makeBrief, previousReports, reviewOf } from './brief';
+import { earlierReports, lastTargetFor, makeBrief, notesFor, previousReports, reviewOf } from './brief';
 import { runChecks } from './checks';
 import { buildPrompt } from './prompt';
 import { compareGrade, describeGrades, gradeChanges, gradeRank, numberHeadings, sameSubject, scalesWithDefaults, subjectKey, targetOf } from './progress';
@@ -141,5 +141,40 @@ describe('targets', () => {
     const text = 'Ada has worked well. She should aim higher next term.';
     expect(runChecks(text, { ...ctx, unreviewedTarget: 'Check answers.' }).find((i) => i.id === 'followup')?.level).toBe('info');
     expect(runChecks(text, ctx).some((i) => i.id === 'followup')).toBe(false);
+  });
+});
+
+describe('the notes behind a report', () => {
+  // A later round than any above, after a cycle (Michaelmas 2026, dated 10 December) that these pupils had no house report in.
+  const round = cycle('c3', 'Grade Sheet 2026 Autumn2', '2026-12-14');
+  const note = (id: string, pupilId: string, date: string, context = 'House'): Note => ({ id, pupilId, date, text: `note ${id}`, context });
+  const notes = [
+    note('old', ada.id, '2026-06-20'),
+    note('today', ada.id, '2026-12-10'),
+    note('maths', ada.id, '2026-11-02', 'Maths'),
+    note('tom', tom.id, '2026-05-01'),
+    note('tom2', tom.id, '2026-12-10'),
+  ];
+  const lastHouse = report({ cycleId: summer.id, kind: 'house', subject: '', text: 'Ada has had a good year in the house.' });
+  const otherSubject = report({ cycleId: autumn.id, subject: 'Maths', text: 'Ada works steadily.' });
+  const withRound = (reports: Report[]) =>
+    data(reports, { notes, cycles: [round, autumn, summer, lent], cycleMap: new Map([round, autumn, summer, lent].map((c) => [c.id, c])) });
+  const ids = (ns: Note[]) => ns.map((n) => n.id);
+
+  it('counts notes since the pupil\'s own last report of this kind, whatever other cycles came between', () => {
+    const d = withRound([lastHouse, otherSubject]);
+    expect(ids(notesFor(d, { pupilId: ada.id, kind: 'house', subject: '' }, round))).toEqual(['maths', 'today']);
+  });
+  it('goes by any earlier report on the pupil where there is none of this kind', () => {
+    const d = withRound([report({ cycleId: summer.id, pupilId: tom.id, subject: 'Maths', grades: { Attainment: 'B' } })]);
+    expect(ids(notesFor(d, { pupilId: tom.id, kind: 'house', subject: '' }, round))).toEqual(['tom2']);
+  });
+  it('counts every note on a pupil with no earlier report at all', () => {
+    expect(ids(notesFor(withRound([]), { pupilId: tom.id, kind: 'house', subject: '' }, round))).toEqual(['tom', 'tom2']);
+  });
+  it('leaves house and tutor notes out of subject reports', () => {
+    const d = withRound([otherSubject]);
+    expect(ids(notesFor(d, { pupilId: ada.id, kind: 'subject', subject: 'Maths' }, round))).toEqual([]);
+    expect(ids(notesFor(withRound([]), { pupilId: ada.id, kind: 'subject', subject: 'Maths' }, round))).toEqual(['maths']);
   });
 });
