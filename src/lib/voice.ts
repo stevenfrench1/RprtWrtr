@@ -1,5 +1,5 @@
 import { knownAs, type Kind, type Limit, type Pupil } from '../types';
-import { splitSentences, wordCount } from './checks';
+import { AI_TELLS, splitSentences, wordCount } from './checks';
 
 /** Swap a pupil's own name for a neutral marker so a sentence can be reused. */
 export function neutralise(text: string, p?: Pupil) {
@@ -26,6 +26,8 @@ export interface Writing {
   date: string;
   /** The file or cycle it came from, so examples can be drawn from several. */
   group: string;
+  /** The teacher's notes on the pupil that it was written from, where they are on file (de-named like `text`). */
+  notes?: string[];
 }
 
 /** Swap a name read from a past report for {{NAME}}. */
@@ -33,6 +35,9 @@ export function neutraliseName(text: string, name: string) {
   if (!name || name.length < 2) return text;
   return text.replace(new RegExp(`(?<![\\p{L}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}])`, 'gu'), '{{NAME}}');
 }
+
+/** Swap every name a past report or note uses for the pupil for {{NAME}}. */
+export const neutraliseNames = (text: string, ...names: (string | undefined)[]) => names.reduce<string>((t, n) => (n ? neutraliseName(t, n) : t), text);
 
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
@@ -163,7 +168,11 @@ export function fingerprint(items: Writing[]): string[] {
   return lines;
 }
 
-/** A spread of the teacher's reports to imitate: the right kind and subject, near the length wanted, from several files. */
+/**
+ * A spread of the teacher's reports to imitate: the right kind and subject, near the length wanted, from several files.
+ * Up to half are reports whose notes are on file, since they show how the teacher turns notes into a report; and
+ * reports free of the wording the checks flag as machine-written go first, since the examples set the voice.
+ */
 export function pickExemplars(items: Writing[], kind: Kind, subject = '', target = 0, n = 6): Writing[] {
   const pool = items.filter((w) => w.raw.trim().length > 120);
   const sameKind = pool.filter((w) => w.kind === kind);
@@ -172,13 +181,20 @@ export function pickExemplars(items: Writing[], kind: Kind, subject = '', target
   const sameSubject = src.filter((w) => subject && first(w.subject) === first(subject));
   if (sameSubject.length >= 2) src = sameSubject;
   const fit = (w: Writing) => (target ? Math.abs(w.raw.length - target) / target : 0);
-  // Group by file or cycle, best fit first, newest first among equals; then take one from each in turn.
-  const groups = new Map<string, Writing[]>();
-  for (const w of [...src].sort((a, b) => fit(a) - fit(b) || b.date.localeCompare(a.date))) groups.set(w.group, [...(groups.get(w.group) ?? []), w]);
-  const lists = [...groups.values()].sort((a, b) => (b[0].date ?? '').localeCompare(a[0].date ?? ''));
+  // Each flagged word counts as being a quarter further from the length wanted.
+  const tells = (w: Writing) => AI_TELLS.filter(([re]) => re.test(w.raw)).length;
+  const score = (w: Writing) => fit(w) + tells(w) / 4;
   const out: Writing[] = [];
-  for (let round = 0; out.length < n && lists.some((l) => l.length > round); round++)
-    for (const l of lists) if (l[round] && out.length < n) out.push(l[round]);
+  // Group by file or cycle, best first, newest first among equals; then take one from each in turn.
+  const spread = (from: Writing[], upTo: number) => {
+    const groups = new Map<string, Writing[]>();
+    for (const w of [...from].sort((a, b) => score(a) - score(b) || b.date.localeCompare(a.date))) groups.set(w.group, [...(groups.get(w.group) ?? []), w]);
+    const lists = [...groups.values()].sort((a, b) => (b[0].date ?? '').localeCompare(a[0].date ?? ''));
+    for (let round = 0; out.length < upTo && lists.some((l) => l.length > round); round++)
+      for (const l of lists) if (l[round] && out.length < upTo && !out.includes(l[round])) out.push(l[round]);
+  };
+  spread(src.filter((w) => w.notes?.length), Math.ceil(n / 2));
+  spread(src, n);
   return out;
 }
 

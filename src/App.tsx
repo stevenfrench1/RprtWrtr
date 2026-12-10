@@ -84,7 +84,7 @@ export function App() {
     if (queue.length) {
       setIncoming((q) => [...q, ...queue]);
       location.hash = '/import';
-      const n = got.files.reduce((a, f) => a + f.added, 0);
+      const n = got.files.filter((f) => !f.role).reduce((a, f) => a + f.added, 0);
       if (n) setToast(`${n} past report${n === 1 ? '' : 's'} added to My voice`);
     } else if (!prose.length && backup) {
       setRestoreFile(backup);

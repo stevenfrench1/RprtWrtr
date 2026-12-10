@@ -1,5 +1,5 @@
 import { db, newCycle, today, uid } from '../db';
-import type { Cycle, Group, Kind, Pupil, Report } from '../types';
+import type { Cycle, Group, Kind, Note, Pupil, Report } from '../types';
 import { gradeKey, type SheetRow } from './grades';
 import { guessDate, type Row } from './isams';
 import { applyImportedGender, assumeIfUnset } from './names';
@@ -8,6 +8,7 @@ const key = (f: string, s: string) => `${f}|${s}`.toLowerCase();
 
 export async function pupilIndex() {
   const pupils = await db.pupils.toArray();
+  const byPupil = new Map(pupils.map((p) => [p.id, p]));
   const byId = new Map<string, Pupil>();
   const byName = new Map<string, Pupil>();
   for (const p of pupils) {
@@ -18,7 +19,9 @@ export async function pupilIndex() {
   let added = 0;
   const touched = new Map<string, Pupil>();
   function resolve(r: Row): Pupil {
-    let p = (r.isamsId && byId.get(r.isamsId)) || byName.get(key(r.forename, r.surname));
+    // A first name alone never matches anyone: two pupils called Ottilie in different sets are different people.
+    const named = r.surname.trim() ? byName.get(key(r.forename, r.surname)) : undefined;
+    let p = (r.pupilId && byPupil.get(r.pupilId)) || (r.isamsId && byId.get(r.isamsId)) || named;
     if (!p) {
       p = {
         id: uid(), isamsId: r.isamsId, forename: r.forename, preferred: r.preferred, surname: r.surname,
@@ -26,12 +29,16 @@ export async function pupilIndex() {
       };
       added++;
       if (p.isamsId) byId.set(p.isamsId, p);
-      byName.set(key(p.forename, p.surname), p);
+      byPupil.set(p.id, p);
+      if (p.surname) byName.set(key(p.forename, p.surname), p);
     } else {
       // Fill gaps and take fresher details; never blank something already known.
       p.isamsId ||= r.isamsId;
       p.forename ||= r.forename;
-      p.surname ||= r.surname;
+      if (!p.surname && r.surname) {
+        p.surname = r.surname;
+        byName.set(key(p.forename, p.surname), p);
+      }
       if (r.preferred) p.preferred = r.preferred;
       if (r.year) p.year = r.year;
       if (r.form) p.form = r.form;
@@ -157,6 +164,41 @@ export async function importReports(rows: Row[], o: ReportOpts) {
     (c.added ? `, ${c.added} new pupil${c.added === 1 ? '' : 's'}` : '') +
     (newCycles.length ? `, ${newCycles.length} new cycle${newCycles.length === 1 ? '' : 's'}` : '') +
     (skipped ? `; ${skipped} rows skipped for want of a cycle` : '') +
+    '.'
+  );
+}
+
+export interface NoteOpts {
+  /** The date the notes are filed under: the date of the cycle they were written for. */
+  date: string;
+  /** Subject, "Tutor" or "House", as quick notes are labelled. */
+  context: string;
+}
+
+/** Notes on each pupil from a document, filed against the cycle they were written for. The same note twice is kept once. */
+export async function importNotes(rows: Row[], o: NoteOpts) {
+  const idx = await pupilIndex();
+  const have = new Set((await db.notes.toArray()).map((n) => `${n.pupilId}|${n.text.trim()}`));
+  const add: Note[] = [];
+  let same = 0;
+  for (const r of rows) {
+    const text = r.comment.trim();
+    if (!text) continue;
+    const p = idx.resolve(r);
+    if (have.has(`${p.id}|${text}`)) {
+      same++;
+      continue;
+    }
+    have.add(`${p.id}|${text}`);
+    add.push({ id: uid(), pupilId: p.id, date: o.date, text, context: o.context });
+  }
+  await idx.flush();
+  await db.notes.bulkAdd(add);
+  const c = idx.counts();
+  return (
+    `${add.length} note${add.length === 1 ? '' : 's'} added` +
+    (c.added ? `, ${c.added} new pupil${c.added === 1 ? '' : 's'}` : '') +
+    (same ? `; ${same} already there` : '') +
     '.'
   );
 }

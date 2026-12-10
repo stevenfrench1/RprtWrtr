@@ -129,6 +129,8 @@ export async function parseFile(file: File): Promise<Sheet> {
 }
 
 export interface Row {
+  /** The pupil already on file that this row is about, where the teacher chose them by hand. */
+  pupilId?: string;
   isamsId: string;
   forename: string;
   preferred: string;
@@ -200,6 +202,12 @@ export function guessDate(name: string, fallback: string): string {
   if (/michaelmas|autumn|advent|christmas|winter/.test(n)) return `${first}-12-10`;
   if (/lent|spring|easter|hilary/.test(n)) return `${second}-03-25`;
   if (/summer|trinity|end of year/.test(n)) return `${second}-07-01`;
+  // "December 2023", "June 2024": the middle of that month, in the right year of a span such as 2023-24.
+  const mon = n.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/);
+  if (mon) {
+    const i = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(mon[1]);
+    return `${i >= 8 ? first : second}-${String(i + 1).padStart(2, '0')}-15`;
+  }
   return `${second}-06-01`;
 }
 

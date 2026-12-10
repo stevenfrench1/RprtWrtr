@@ -1,9 +1,11 @@
 import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS } from '../types';
+import { DEFAULT_SETTINGS, type Sample } from '../types';
+import type { Data } from '../ui';
+import { myWriting } from './brief';
 import { docxLines, type Line } from './docs';
 import { buildPrompt } from './prompt';
-import { findName, fromFileName, looksLikeProse, mainSubject, readSamples, textLines } from './samples';
+import { deName, findName, fromFileName, looksLikeProse, mainSubject, pairKey, pairNotes, readNotes, readSamples, textLines } from './samples';
 import { fingerprint, neutraliseName, pickExemplars, recurringPhrases, usualLength, type Writing } from './voice';
 
 // Invented reports in the shape teachers keep them: one paragraph per pupil, first name only, no headings.
@@ -130,5 +132,74 @@ describe('learning the style', () => {
     });
     expect(prompt).toMatch(/Each report should be between 600 and \d+ characters/);
     expect(prompt).toContain('My own reports usually run shorter (about 200 characters)');
+  });
+});
+
+describe('notes beside past reports', () => {
+  const row = (...cells: string[]): Line => ({ text: cells.join(' '), cells });
+  const reports = L(
+    'Frederick Pargeter',
+    'Freddie has written with growing confidence this term; his essay on the war poets was the best in the set, and Hephzibah said as much in the class discussion.',
+    'Hephzibah Oduya',
+    'Hephzibah is a careful reader who notices what others miss. She should now trust her own interpretations and say more in discussion, where her ideas would help the whole group.',
+    'Wenceslas Crabbe',
+    'Wenceslas brings energy to every lesson and is first to volunteer an answer. His spelling still slips under time pressure, and his next step is to check his work before handing it in.',
+  );
+  const notes = [
+    row('Freddie', 'War poets essay best in set. Told Freddy to plan before writing.'),
+    row('Hephzibah', 'Careful reader; quiet in discussion. Sits with Wenceslas.'),
+    row('Wenceslas', 'Volunteers first. Spelling slips under time; check work.'),
+  ];
+  let n = 0;
+  const keep = (drafts: Omit<Sample, 'id' | 'batch' | 'addedAt'>[], batch: string): Sample[] => drafts.map((x) => ({ ...x, id: `s${n++}`, batch, addedAt: 0 }));
+  const read = readSamples(reports, 'Y9 Dec-2425.docx');
+  if ('mixed' in read) throw new Error('read as mixed');
+  const samples = [...keep(read.samples, 'a'), ...keep(readNotes(notes, 'Y9 Dec-2425 Notes.docx'), 'b')];
+
+  it('keeps the name a report uses beside the one in its heading', () => {
+    expect(read.samples.map((s) => [s.name, s.alias ?? ''])).toEqual([['Frederick', 'Freddie'], ['Hephzibah', ''], ['Wenceslas', '']]);
+    expect(read.samples[0].date).toBe('2024-12-01');
+  });
+  it('reads a notes file as notes on each pupil, not as reports', () => {
+    expect(samples.filter((s) => s.role === 'notes').map((s) => [s.name, s.source])).toEqual([['Freddie', 'Y9 Dec-2425 Notes'], ['Hephzibah', 'Y9 Dec-2425 Notes'], ['Wenceslas', 'Y9 Dec-2425 Notes']]);
+    expect(pairKey('Y9 Dec-2425 Notes')).toBe(pairKey('Y9 Dec-2425'));
+    expect(pairKey('Y9 Notes Dec 2425')).toBe(pairKey('Y9 Reports Dec 2425'));
+  });
+  it('pairs each report with its notes, with every name hidden', () => {
+    const p = pairNotes(samples);
+    expect(p.size).toBe(3);
+    const freddie = samples.find((s) => s.name === 'Frederick')!;
+    expect(p.get(freddie.id)!.lines).toEqual(['War poets essay best in set. Told {{NAME}} to plan before writing.']);
+    const heph = samples.find((s) => s.name === 'Hephzibah' && !s.role)!;
+    expect(p.get(heph.id)!.lines).toEqual(['Careful reader; quiet in discussion. Sits with {{OTHER}}.']);
+  });
+  it('leaves a report unpaired where the notes could be another pupil’s', () => {
+    const s = (name: string, source: string, role?: 'notes'): Sample => ({ id: `${source}:${name}`, batch: source, source, text: `Notes on ${name}.`, name, kind: 'subject', subject: '', level: '', date: '', addedAt: 0, ...(role ? { role } : {}) });
+    const p = pairNotes([s('Theodore', 'Set A'), s('Theodora', 'Set A'), s('Theo', 'Set A Notes', 'notes'), s('Ysolde', 'Set B'), s('Ysolde', 'Set C Notes', 'notes')]);
+    expect(p.size).toBe(0);
+  });
+  it('hides other forms of the name without touching ordinary words', () => {
+    expect(deName('Marking is careful. Mark reads widely, and Markus helps him.', ['Mark'])).toBe('Marking is careful. {{NAME}} reads widely, and {{NAME}} helps him.');
+    expect(deName('Works well with Ysolde in May.', ['Mark'], ['Ysolde', 'May'])).toBe('Works well with {{OTHER}} in May.');
+  });
+  it('puts the notes into the prompt beside the report, and no names', () => {
+    const d = { reports: [], samples, notes: [], cycles: [], pupilMap: new Map(), cycleMap: new Map() } as unknown as Data;
+    const writing = myWriting(d);
+    expect(writing).toHaveLength(3); // the notes are not writing to imitate
+    expect(writing.filter((w) => w.notes?.length)).toHaveLength(3);
+    const { prompt } = buildPrompt({
+      kind: 'subject', subject: 'English', cycleName: 'Michaelmas 2026', limit: { unit: 'chars', max: 900 },
+      voice: DEFAULT_SETTINGS.voice, fingerprint: [], exemplars: pickExemplars(writing, 'subject', 'English').map((w) => ({ text: w.raw, notes: w.notes })), lessons: [], briefs: [], everyone: [], hideWords: '',
+    });
+    expect(prompt).toContain('<my_notes>\n- War poets essay best in set. Told {{NAME}} to plan before writing.\n</my_notes>');
+    expect(prompt).toContain('{{OTHER}} for any other pupil');
+    expect(prompt).not.toMatch(/Frederick|Freddie|Freddy|Hephzibah|Wenceslas|Pargeter|Oduya|Crabbe/);
+  });
+});
+
+describe('dates and year groups in file names', () => {
+  it('reads an academic year written as one', () => {
+    expect(fromFileName('Y9_Dec-2425.docx').date).toBe('2024-12-01');
+    expect(fromFileName('L6 English June2425.docx')).toMatchObject({ level: 'L6', date: '2025-06-01' });
   });
 });

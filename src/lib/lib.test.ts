@@ -4,7 +4,7 @@ import { lastTarget, runChecks, type CheckCtx } from './checks';
 import { autoMap, classify, guessDate, parseText, splitName, toRows, buildExport } from './isams';
 import { makeMasker } from './pseudo';
 import { buildPrompt, parseReply } from './prompt';
-import { learnLesson, neutralise, personalise } from './voice';
+import { learnLesson, neutralise, personalise, pickExemplars, type Writing } from './voice';
 import { decrypt, encrypt } from './backup';
 import { applyImportedGender, assumeIfUnset, guessGender, pronounState } from './names';
 import { detectOrder, rowsToPupils, wordsToRows, type Word } from './ocr';
@@ -56,6 +56,14 @@ describe('prompt', () => {
     expect(prompt).toContain('{{NAME}} is persistent');
     expect(prompt).toContain('<pupil id="P02" pronouns="she/her/her"');
     expect(masker.leaks()).toEqual([]);
+  });
+  it('shows a past report beside the notes it was written from, with names masked', () => {
+    const { prompt } = buildPrompt({ ...input, exemplars: [{ text: 'Kwame has grown in confidence this year.', pupil: kwame, notes: ['Kwame: grown in confidence, sat with Ottilie'] }, { text: 'Ottilie reads widely.', pupil: ottilie }] });
+    expect(prompt).toContain('<my_notes>\n- {{NAME}}: grown in confidence, sat with {{P02}}\n</my_notes>');
+    expect(prompt).toContain('<my_report>\n{{NAME}} has grown in confidence this year.\n</my_report>');
+    expect(prompt).toContain('<example n="2">\n{{NAME}} reads widely.\n</example>');
+    expect(prompt).toContain('how I turned shorthand into sentences');
+    expect(prompt).not.toMatch(/Kwame|Ottilie/);
   });
   it('parses a reply and restores names', () => {
     const { masker } = buildPrompt(input);
@@ -142,6 +150,14 @@ describe('voice', () => {
   it('learns from an edit', () => {
     expect(learnLesson('A is good. B is a testament to work. C.', 'A is good. B works hard. C.')).toEqual({ before: 'B is a testament to work.', after: 'B works hard.' });
     expect(learnLesson('Same.', 'Same.')).toBeNull();
+  });
+  it('picks examples with their notes first, and ones free of machine-like wording before the rest', () => {
+    const w = (id: string, text: string, day: number, notes?: string[]): Writing => ({
+      id, raw: text + 'x'.repeat(130), text: text + 'x'.repeat(130), kind: 'subject', subject: 'English', date: `2024-06-${String(day).padStart(2, '0')}`, group: 'g', ...(notes ? { notes } : {}),
+    });
+    const items = [w('a', 'Her work is a testament to effort. ', 9), w('b', 'Plain and true. ', 8), w('c', 'Notes behind this one. ', 1, ['reads widely']), w('d', 'Another plain one. ', 7), w('e', 'Older plain one. ', 2)];
+    expect(pickExemplars(items, 'subject', 'English', 0, 4).map((x) => x.id)).toEqual(['c', 'b', 'd', 'e']);
+    expect(pickExemplars(items.filter((x) => x.id !== 'c'), 'subject', 'English', 0, 2).map((x) => x.id)).toEqual(['b', 'd']);
   });
   it('de-names and re-names phrases', () => {
     expect(personalise(neutralise('Barney talks well. Barnaby too.', barney), ottilie)).toBe('Ottilie talks well. Ottilie too.');

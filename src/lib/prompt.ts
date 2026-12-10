@@ -34,7 +34,8 @@ export interface PromptInput {
   fingerprint: string[];
   /** Phrases that recur across the teacher's own reports. */
   habits?: string[];
-  exemplars: { text: string; pupil?: Pupil }[];
+  /** Past reports of mine, each with the notes it was written from where those are on file. */
+  exemplars: { text: string; pupil?: Pupil; notes?: string[] }[];
   lessons: { before: string; after: string; pupil?: Pupil }[];
   briefs: PupilBrief[];
   everyone: Pupil[];
@@ -103,13 +104,21 @@ export function buildPrompt(input: PromptInput): { prompt: string; masker: Maske
   L.push('</my_voice>', '');
 
   if (input.exemplars.length) {
+    const withNotes = input.exemplars.some((e) => e.notes?.length);
+    const others = input.exemplars.some((e) => [e.text, ...(e.notes ?? [])].some((t) => t.includes('{{OTHER}}')));
     L.push(
       '<reports_i_have_written>',
-      'These are real reports of mine, with {{NAME}} standing in for the pupil. Study the rhythm, the sentence lengths, the level of formality, how I praise and how I criticise. Imitate the manner, never the content: these pupils are not the ones you are writing about.',
+      `These are real reports of mine, with {{NAME}} standing in for the pupil${others ? ' and {{OTHER}} for any other pupil' : ''}. Study the rhythm, the sentence lengths, the level of formality, how I praise and how I criticise. Imitate the manner, never the content: these pupils are not the ones you are writing about.` +
+        (withNotes
+          ? ' Where my notes on the pupil come first, they are what I had to go on: see what I kept, what I left out, what I added and how I turned shorthand into sentences, and do the same with the notes below.'
+          : ''),
     );
-    input.exemplars.forEach((e, i) =>
-      L.push(`<example n="${i + 1}">`, e.pupil ? masker.maskAs(e.text, e.pupil, '{{NAME}}') : masker.mask(e.text), '</example>'),
-    );
+    input.exemplars.forEach((e, i) => {
+      const m = (t: string) => (e.pupil ? masker.maskAs(t, e.pupil, '{{NAME}}') : masker.mask(t));
+      if (e.notes?.length)
+        L.push(`<example n="${i + 1}">`, '<my_notes>', ...e.notes.map((n) => `- ${m(n)}`), '</my_notes>', '<my_report>', m(e.text), '</my_report>', '</example>');
+      else L.push(`<example n="${i + 1}">`, m(e.text), '</example>');
+    });
     L.push('</reports_i_have_written>', '');
   }
 

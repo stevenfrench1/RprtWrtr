@@ -3,11 +3,12 @@
 import { db, uid } from '../db';
 import type { Sample } from '../types';
 import { readDocument } from './docs';
-import { looksLikeProse, readSamples, sampleKey, textLines, type SampleDraft } from './samples';
-import { tableSheet } from './segment';
+import { looksLikeProse, readNotes, readSamples, sampleKey, textLines, type SampleDraft } from './samples';
+import { looksLikeNotes, tableSheet } from './segment';
 
 export interface Learned {
-  files: { source: string; batch: string; added: number; had: number }[];
+  /** Per file: reports added (or, for a file of notes, pupils' notes), and how many were already here. */
+  files: { source: string; batch: string; added: number; had: number; role?: 'notes' }[];
   /** Files that are not past reports of the teacher's own, for the import screen. */
   toImport: File[];
   failed: string[];
@@ -26,11 +27,14 @@ function commonSubject(drafts: { subject: string; kind: string }[]): string {
   return top?.[0] ?? '';
 }
 
+// Two pupils can have the same few words of notes, so notes count as the same only under the same name.
+const keyOf = (s: Pick<Sample, 'text' | 'name' | 'role'>) => (s.role === 'notes' ? `notes:${s.name.toLowerCase()}:${sampleKey(s.text)}` : sampleKey(s.text));
+
 export async function saveSamples(per: { source: string; drafts: SampleDraft[] }[]): Promise<Learned['files']> {
   const existing = await db.samples.toArray();
-  const seen = new Set(existing.map((s) => sampleKey(s.text)));
+  const seen = new Set(existing.map(keyOf));
   // Files that do not name their subject take the one the others share (all of them English, say).
-  const fallback = commonSubject(per.flatMap((p) => p.drafts)) || commonSubject(existing);
+  const fallback = commonSubject(per.flatMap((p) => p.drafts)) || commonSubject(existing.filter((s) => s.role !== 'notes'));
   const out: Learned['files'] = [];
   const rows: Sample[] = [];
   for (const { source, drafts } of per) {
@@ -38,7 +42,7 @@ export async function saveSamples(per: { source: string; drafts: SampleDraft[] }
     let had = 0;
     let added = 0;
     for (const d of drafts) {
-      const key = sampleKey(d.text);
+      const key = keyOf(d);
       if (seen.has(key)) {
         had++;
         continue;
@@ -50,7 +54,7 @@ export async function saveSamples(per: { source: string; drafts: SampleDraft[] }
       rows.push({ ...d, subject: same, id: uid(), batch, addedAt: Date.now() + added });
       added++;
     }
-    out.push({ source, batch, added, had });
+    out.push({ source, batch, added, had, ...(drafts[0]?.role ? { role: drafts[0].role } : {}) });
   }
   if (rows.length) await db.samples.bulkAdd(rows);
   return out;
@@ -63,20 +67,28 @@ export async function learnFiles(files: File[], teacherName: string): Promise<Le
   const failed: string[] = [];
   for (const f of files) {
     try {
+      // A file of notes on each pupil, in whatever layout: kept to sit beside the reports written from it.
+      const notes = looksLikeNotes(f.name);
       let lines;
       if (/\.(txt|md)$/i.test(f.name)) {
         const text = await f.text();
-        if (!looksLikeProse(text)) {
+        if (notes) lines = tabbedLines(text);
+        else if (!looksLikeProse(text)) {
           toImport.push(f); // rows of data, not reports
           continue;
-        }
-        lines = textLines(text);
+        } else lines = textLines(text);
       } else {
         lines = await readDocument(f);
-        if (tableSheet(lines, f.name)) {
+        if (!notes && tableSheet(lines, f.name)) {
           toImport.push(f); // a table with headings: the column matcher reads it better
           continue;
         }
+      }
+      if (notes) {
+        const drafts = readNotes(lines, f.name);
+        if (drafts.length) per.push({ source: drafts[0].source, drafts });
+        else failed.push(`No notes on named pupils found in ${f.name}.`);
+        continue;
       }
       const r = readSamples(lines, f.name, teacherName);
       if ('mixed' in r) {
@@ -94,6 +106,12 @@ export async function learnFiles(files: File[], teacherName: string): Promise<Le
   }
   return { files: await saveSamples(per), toImport, failed };
 }
+
+/** Notes kept as text: a row per line, split into cells where it is tab-separated. */
+const tabbedLines = (text: string) =>
+  text.includes('\t')
+    ? text.split(/\r?\n/).filter((l) => l.trim()).map((l) => ({ text: l.replace(/\t+/g, ' ').trim(), cells: l.split('\t').map((c) => c.trim()) }))
+    : textLines(text);
 
 /** Reports pasted as text, one per paragraph. */
 export async function learnText(text: string, source = 'Pasted reports') {

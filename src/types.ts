@@ -179,6 +179,8 @@ export interface Sample {
   text: string;
   /** The pupil's first name as written in the report ('' if none was found); swapped out before any prompt. */
   name: string;
+  /** Another name the text calls the pupil by (Freddie under a heading of Frederick); swapped out as well. */
+  alias?: string;
   kind: Kind;
   subject: string;
   /** Year group or level from the file name, e.g. "2nd Form" or "L6th". */
@@ -186,6 +188,11 @@ export interface Sample {
   /** When it was written, as far as the file name or document says (ISO date, may be ''). */
   date: string;
   addedAt: number;
+  /**
+   * 'notes': the teacher's notes on the pupil rather than a report. Never imitated; they go into prompts beside the
+   * report written from them (the one of the same name in the file of the same name, less "Notes").
+   */
+  role?: 'notes';
 }
 
 export interface Lesson {

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { db, saveSettings } from '../db';
 import { myWriting } from '../lib/brief';
 import { learnText } from '../lib/learn';
+import { pairNotes } from '../lib/samples';
 import { fingerprint, recurringPhrases } from '../lib/voice';
 import { KIND_LABEL, type Sample, type Voice } from '../types';
 import { Commit, Field, Icon, useData } from '../ui';
@@ -32,12 +33,16 @@ export function VoicePage() {
     for (const s of d.samples) m.set(s.batch, [...(m.get(s.batch) ?? []), s]);
     return [...m.values()].sort((a, b) => b[0].date.localeCompare(a[0].date) || a[0].source.localeCompare(b[0].source));
   }, [d.samples]);
+  const paired = useMemo(() => pairNotes(d.samples), [d.samples]);
+  const usedNotes = useMemo(() => new Set([...paired.values()].map((p) => p.from)), [paired]);
   const finished = d.reports.filter((r) => r.mine && r.status === 'final' && r.text.trim()).length;
   const [paste, setPaste] = useState('');
   const lessons = [...d.lessons].sort((a, b) => b.date.localeCompare(a.date));
   const l = d.learned;
-  const added = l?.files.reduce((a, f) => a + f.added, 0) ?? 0;
-  const had = l?.files.reduce((a, f) => a + f.had, 0) ?? 0;
+  const added = l?.files.filter((f) => !f.role).reduce((a, f) => a + f.added, 0) ?? 0;
+  const had = l?.files.filter((f) => !f.role).reduce((a, f) => a + f.had, 0) ?? 0;
+  const noteFiles = l?.files.filter((f) => f.role === 'notes') ?? [];
+  const notesAdded = noteFiles.reduce((a, f) => a + f.added, 0);
 
   return (
     <div className="page">
@@ -49,7 +54,7 @@ export function VoicePage() {
       <div className="card stack">
         <div className="spread">
           <h2>1. Reports you have written</h2>
-          <span className="pill">{plural(writing.length, 'report')}</span>
+          <span className="pill">{plural(writing.length, 'report')}{paired.size > 0 && `, ${paired.size} with notes`}</span>
         </div>
 
         {l && (
@@ -59,11 +64,17 @@ export function VoicePage() {
             ) : (
               <div className="spread" style={{ alignItems: 'flex-start' }}>
                 <div>
-                  {l.files.length > 0 && (
+                  {l.files.length > noteFiles.length && (
                     <div>
-                      <b>{added ? `Added ${plural(added, 'report')} from ${plural(l.files.length, 'file')}.` : 'Nothing new in those files.'}</b>{' '}
+                      <b>{added ? `Added ${plural(added, 'report')} from ${plural(l.files.length - noteFiles.length, 'file')}.` : 'Nothing new in those files.'}</b>{' '}
                       {added > 0 && 'From now on, drafts are written in this style.'}
                       {had > 0 && ` ${plural(had, 'report was', 'reports were')} already here and ${had === 1 ? 'was' : 'were'} skipped.`}
+                    </div>
+                  )}
+                  {noteFiles.length > 0 && (
+                    <div>
+                      <b>{notesAdded ? `Added notes on ${plural(notesAdded, 'pupil')} from ${plural(noteFiles.length, 'notes file')}.` : 'Nothing new in those notes.'}</b>{' '}
+                      {notesAdded > 0 && 'They go into prompts beside the reports you wrote from them, not as examples of your writing.'}
                     </div>
                   )}
                   {l.failed.map((m) => <div key={m}>{m}</div>)}
@@ -80,6 +91,7 @@ export function VoicePage() {
           <Icon name="down" size={22} />
           <div style={{ fontWeight: 600, marginTop: 6 }}>Drop old reports here, or anywhere in the app</div>
           <div className="muted small">Word, PDF or text files, as many as you like, in any layout. Each report is read on this device and kept as an example of how you write. There is nothing to fill in.</div>
+          <div className="muted small">Have the notes you wrote them from? Drop those in too, in a file named like the reports with “Notes” added (Y9 Dec2425 Notes for Y9 Dec2425), and drafts will see how you turn notes into a report.</div>
         </label>
 
         {long.length >= 3 ? (
@@ -98,23 +110,35 @@ export function VoicePage() {
 
         {(files.length > 0 || finished > 0) && (
           <div className="stack" style={{ gap: 6 }}>
-            {files.map((f) => (
-              <details key={f[0].batch} className="libfile">
-                <summary>
-                  <span className="grow"><b>{f[0].source}</b> <span className="muted small">{[plural(f.length, 'report'), f[0].level, f[0].kind === 'subject' ? f[0].subject : KIND_LABEL[f[0].kind], monthYear(f[0].date)].filter(Boolean).join(' · ')}</span></span>
-                  <button className="btn ghost sm" aria-label={`Remove ${f[0].source}`} title="Remove this file's reports"
-                    onClick={async (e) => { e.preventDefault(); await db.samples.bulkDelete(f.map((s) => s.id)); d.toast(`Removed ${f[0].source}`); }}>
-                    <Icon name="trash" size={14} />
-                  </button>
-                </summary>
-                {f.map((s) => (
-                  <div key={s.id} className="row past" style={{ alignItems: 'flex-start', flexWrap: 'nowrap', padding: '6px 0', borderTop: '1px solid var(--line)' }}>
-                    <span className="grow">{s.text}</span>
-                    <button className="btn ghost sm" aria-label="Remove this report" onClick={() => db.samples.delete(s.id)}><Icon name="x" size={13} /></button>
-                  </div>
-                ))}
-              </details>
-            ))}
+            {files.map((f) => {
+              const isNotes = f[0].role === 'notes';
+              const used = isNotes ? f.filter((s) => usedNotes.has(s.id)).length : f.filter((s) => paired.has(s.id)).length;
+              const facts = isNotes
+                ? [`notes on ${plural(f.length, 'pupil')}`, used ? `${used} beside ${used === 1 ? 'its report' : 'their reports'}` : 'no reports of the same name yet', monthYear(f[0].date)]
+                : [plural(f.length, 'report'), used ? `${used} with notes` : '', f[0].level, f[0].kind === 'subject' ? f[0].subject : KIND_LABEL[f[0].kind], monthYear(f[0].date)];
+              return (
+                <details key={f[0].batch} className="libfile">
+                  <summary>
+                    <span className="grow"><b>{f[0].source}</b> <span className="muted small">{facts.filter(Boolean).join(' · ')}</span></span>
+                    <button className="btn ghost sm" aria-label={`Remove ${f[0].source}`} title={isNotes ? "Remove this file's notes" : "Remove this file's reports"}
+                      onClick={async (e) => { e.preventDefault(); await db.samples.bulkDelete(f.map((s) => s.id)); d.toast(`Removed ${f[0].source}`); }}>
+                      <Icon name="trash" size={14} />
+                    </button>
+                  </summary>
+                  {isNotes && !used && (
+                    <p className="muted small" style={{ margin: '6px 0' }}>
+                      Notes are paired with the reports of the same names in a file named the same way without “Notes”. None of those reports are here yet; drop that file in to pair them.
+                    </p>
+                  )}
+                  {f.map((s) => (
+                    <div key={s.id} className="row past" style={{ alignItems: 'flex-start', flexWrap: 'nowrap', padding: '6px 0', borderTop: '1px solid var(--line)' }}>
+                      <span className="grow">{isNotes && <b style={{ fontWeight: 600 }}>{s.name}: </b>}{s.text}</span>
+                      <button className="btn ghost sm" aria-label={isNotes ? 'Remove these notes' : 'Remove this report'} onClick={() => db.samples.delete(s.id)}><Icon name="x" size={13} /></button>
+                    </div>
+                  ))}
+                </details>
+              );
+            })}
             {finished > 0 && (
               <div className="libfile"><b>Finished in RprtWrtr</b> <span className="muted small">{plural(finished, 'report')} you marked final or imported from iSAMS as your own</span></div>
             )}

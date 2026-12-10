@@ -3,7 +3,8 @@ import type { Data } from '../ui';
 import { analyse, chosen, gridText, type SheetRow } from './grades';
 import { buildPrompt, type PupilBrief } from './prompt';
 import { changeWords, gradeChanges, hasGrades, sameSubject, targetOf } from './progress';
-import { fingerprint, neutralise, neutraliseName, pickExemplars, recurringPhrases, usualLength, type Writing } from './voice';
+import { deName, namesByFile, pairKey, pairNotes } from './samples';
+import { fingerprint, neutralise, pickExemplars, recurringPhrases, usualLength, type Writing } from './voice';
 
 /** Everything the teacher has written that shows their voice: past reports dropped in, and reports they finished. */
 export function myWriting(d: Data, skip: Set<string> = new Set()): Writing[] {
@@ -11,11 +12,25 @@ export function myWriting(d: Data, skip: Set<string> = new Set()): Writing[] {
     .filter((r) => r.mine && r.status === 'final' && r.text.trim() && !skip.has(r.id))
     .map((r): Writing => {
       const pupil = d.pupilMap.get(r.pupilId);
-      return { id: r.id, raw: r.text, text: neutralise(r.text, pupil), pupil, kind: r.kind, subject: r.subject, date: d.cycleMap.get(r.cycleId)?.date ?? '', group: r.cycleId };
+      const notes = notesBehind(d, r).map((n) => n.text);
+      return {
+        id: r.id, raw: r.text, text: neutralise(r.text, pupil), pupil, kind: r.kind, subject: r.subject, date: d.cycleMap.get(r.cycleId)?.date ?? '', group: r.cycleId,
+        ...(notes.length ? { notes } : {}),
+      };
     });
-  const past = d.samples.map((s): Writing => ({
-    id: s.id, raw: neutraliseName(s.text, s.name), text: neutraliseName(s.text, s.name), kind: s.kind, subject: s.subject, date: s.date, group: s.batch,
-  }));
+  // Notes files are not writing to imitate; they go beside the reports that were written from them.
+  const paired = pairNotes(d.samples);
+  const names = namesByFile(d.samples);
+  const past = d.samples
+    .filter((s) => s.role !== 'notes')
+    .map((s): Writing => {
+      const notes = paired.get(s.id)?.lines;
+      const text = deName(s.text, [s.name, s.alias], names.get(pairKey(s.source)));
+      return {
+        id: s.id, raw: text, text, kind: s.kind, subject: s.subject, date: s.date, group: s.batch,
+        ...(notes?.length ? { notes } : {}),
+      };
+    });
   return [...finished, ...past];
 }
 
@@ -88,12 +103,21 @@ function movedSince(d: Data, r: Report, cycle: Cycle): string[] {
   });
 }
 
-export function notesFor(d: Data, r: { pupilId: string; kind: Kind }, cycle: Cycle) {
+/** The date of the latest cycle before this one ('' if there is none). */
+export const priorDate = (cycles: Cycle[], cycle: Cycle) => cycles.reduce((m, c) => (c.date < cycle.date && c.date > m ? c.date : m), '');
+
+export function notesFor(d: Pick<Data, 'cycles' | 'notes'>, r: { pupilId: string; kind: Kind }, cycle: Cycle) {
   // Notes since the last cycle before this one; tutor and house notes stay out of subject reports.
-  const prior = d.cycles.find((c) => c.date < cycle.date)?.date ?? '';
+  const prior = priorDate(d.cycles, cycle);
   return d.notes
     .filter((n) => n.pupilId === r.pupilId && n.date > prior && (r.kind !== 'subject' || !/^(tutor|house)$/i.test(n.context)))
     .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** The notes a finished report was written from: those on the pupil in its own cycle, and no later. */
+export function notesBehind(d: Pick<Data, 'cycleMap' | 'cycles' | 'notes'>, r: Report) {
+  const cycle = d.cycleMap.get(r.cycleId);
+  return cycle ? notesFor(d, r, cycle).filter((n) => n.date <= cycle.date) : [];
 }
 
 export function makeBrief(d: Data, r: Report, cycle: Cycle, withCurrent = false): PupilBrief {
@@ -142,7 +166,7 @@ export function promptFor(d: Data, cycle: Cycle, group: Group, batch: Report[], 
     voice: d.settings.voice,
     fingerprint: fingerprint(writing),
     habits: recurringPhrases(writing).map((p) => p.phrase),
-    exemplars: exemplars.map((w) => ({ text: w.raw, pupil: w.pupil })),
+    exemplars: exemplars.map((w) => ({ text: w.raw, pupil: w.pupil, notes: w.notes })),
     lessons: [...d.lessons]
       .sort((a, b) => b.date.localeCompare(a.date))
       .slice(0, 8)
