@@ -5,9 +5,11 @@ import { notesFor, previousReports, subjectReports } from '../lib/brief';
 import { lastTarget, measure, runChecks, worst, type Issue } from '../lib/checks';
 import { fieldsFor } from '../lib/templates';
 import { learnLesson, personalise, phraseBank } from '../lib/voice';
-import { fullName, KIND_LABEL, knownAs, type Cycle, type Group, type Pupil, type Report } from '../types';
+import { fullName, gradeList, KIND_LABEL, KINDS, knownAs, rules, ruleSummary, type Cycle, type Group, type Kind, type Pupil, type Report, type Rule } from '../types';
 import { byName, copyText, Icon, Seg, useData } from '../ui';
+import { CycleDialog } from './Cycle';
 import { DraftDialog } from './Draft';
+import { AcademicPicture, GradePaste } from './Grades';
 import { PronounControl } from './Pronouns';
 
 type Tab = 'checks' | 'then' | 'subjects' | 'phrases';
@@ -15,52 +17,62 @@ type Tab = 'checks' | 'then' | 'subjects' | 'phrases';
 export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   const d = useData();
   const cycle = d.cycleMap.get(sel.cycleId) ?? d.current;
-  const group = d.groupMap.get(sel.groupId) ?? d.groups[0];
+  const R = rules(cycle?.limits);
+  // The report type comes from the chosen set, or the type last picked, or the first type this cycle that has sets.
+  const chosen = d.groupMap.get(sel.groupId);
+  const kind: Kind = chosen?.kind ?? sel.kind ?? KINDS.find((k) => R[k].on && d.groups.some((g) => g.kind === k)) ?? KINDS.find((k) => d.groups.some((g) => g.kind === k)) ?? 'subject';
+  const sets = d.groups.filter((g) => g.kind === kind);
+  const group = chosen ?? sets[0];
+  const setup = R[kind];
+  const live = !!cycle && !!group && setup.on;
   const [filter, setFilter] = useState<'all' | 'open'>('all');
   const [tab, setTab] = useState<Tab>('checks');
   const [drafting, setDrafting] = useState<'set' | 'one' | null>(null);
+  const [pasting, setPasting] = useState(false);
+  const [editing, setEditing] = useState<'edit' | 'new' | null>(null);
   const [rev, setRev] = useState(0);
 
   useEffect(() => {
-    if (cycle && group) ensureReports(cycle.id, group, d.settings.voice.teacherName);
-  }, [cycle?.id, group?.id, group?.pupilIds.length]); // eslint-disable-line
+    if (live) ensureReports(cycle.id, group, d.settings.voice.teacherName, gradeList(setup));
+  }, [cycle?.id, group?.id, group?.pupilIds.length, live, setup.grades]); // eslint-disable-line
 
   const rows = useMemo(() => {
-    if (!cycle || !group) return [];
+    if (!live) return [];
     return d.reports
       .filter((r) => r.cycleId === cycle.id && r.groupId === group.id && r.mine && d.pupilMap.has(r.pupilId))
       .map((r) => ({ r, p: d.pupilMap.get(r.pupilId)! }))
       .sort((a, b) => byName(a.p, b.p));
-  }, [d.reports, d.pupilMap, cycle?.id, group?.id]); // eslint-disable-line
+  }, [d.reports, d.pupilMap, cycle?.id, group?.id, live]); // eslint-disable-line
 
   const roster = useMemo(() => rows.map((x) => x.p), [rows]);
   const issues = useMemo(() => {
     const m = new Map<string, Issue[]>();
-    if (!cycle || !group) return m;
+    if (!live) return m;
     for (const { r, p } of rows) {
       m.set(
         r.id,
         runChecks(r.text, {
-          pupil: p, roster, limit: cycle.limits[group.kind], kind: group.kind, banned: d.settings.voice.banned,
+          pupil: p, roster, limit: setup, kind: group.kind, banned: d.settings.voice.banned, grades: r.grades,
           others: rows.filter((x) => x.r.id !== r.id).map((x) => ({ name: knownAs(x.p), text: x.r.text })),
           previous: previousReports(d, r, cycle)[0]?.text,
         }),
       );
     }
     return m;
-  }, [rows, cycle, group, d.settings.voice.banned]); // eslint-disable-line
+  }, [rows, cycle, group, setup, d.settings.voice.banned]); // eslint-disable-line
 
-  if (!cycle || !group)
+  if (!cycle || !d.groups.length)
     return (
       <div className="page">
         <div className="empty card">
           <h2>Nothing to write yet</h2>
-          <p>Import a class list from iSAMS and add a report cycle, or load the demonstration set to look around.</p>
+          <p>{cycle ? 'Import a class list from iSAMS, or make a set under Pupils and sets.' : 'Start a report cycle: choose which of your English Teacher, Tutor and Houseparent reports you are writing and how long each should be.'} Or load the demonstration set to look around.</p>
           <div className="row" style={{ justifyContent: 'center', marginTop: 14 }}>
-            <button className="btn primary" onClick={() => d.go('import')}>Import from iSAMS</button>
-            <button className="btn" onClick={() => d.go('settings')}>Add a cycle</button>
+            {!cycle && <button className="btn primary" onClick={() => setEditing('new')}>Start a report cycle</button>}
+            <button className={`btn ${cycle ? 'primary' : ''}`} onClick={() => d.go('import')}>Import from iSAMS</button>
           </div>
         </div>
+        {editing && <CycleDialog onClose={() => setEditing(null)} />}
       </div>
     );
 
@@ -71,105 +83,139 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   const move = (step: number) => {
     const i = rows.findIndex((x) => x.r.id === active?.r.id);
     const next = rows[i + step];
-    if (next) setSel({ ...sel, cycleId: cycle.id, groupId: group.id, pupilId: next.p.id });
+    if (next && group) setSel({ ...sel, cycleId: cycle.id, groupId: group.id, pupilId: next.p.id });
   };
-  const hasSubjects = group.kind !== 'subject';
+  const hasSubjects = kind !== 'subject';
+  const hasNext = !!active && rows.findIndex((x) => x.r.id === active.r.id) < rows.length - 1;
+  const pickKind = (k: Kind) => setSel({ cycleId: cycle.id, groupId: d.groups.find((g) => g.kind === k)?.id ?? '', pupilId: '', kind: k });
 
   return (
     <div className="write">
       <div className="wbar">
-        <select aria-label="Set" value={group.id} onChange={(e) => setSel({ cycleId: cycle.id, groupId: e.target.value, pupilId: '' })}>
-          {(['subject', 'tutor', 'house'] as const).map((k) => {
-            const gs = d.groups.filter((g) => g.kind === k);
-            return gs.length ? (
-              <optgroup key={k} label={`${KIND_LABEL[k]} reports`}>
-                {gs.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-              </optgroup>
-            ) : null;
-          })}
-        </select>
-        <select aria-label="Cycle" value={cycle.id} onChange={(e) => setSel({ ...sel, groupId: group.id, cycleId: e.target.value })}>
+        <select aria-label="Cycle" value={cycle.id} onChange={(e) => setSel({ ...sel, groupId: group?.id ?? '', cycleId: e.target.value, kind })}>
           {d.cycles.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
-        <div style={{ width: 150 }} className="bar" title={`${done} final, ${drafted} in draft`}>
-          <i style={{ width: `${(done / Math.max(rows.length, 1)) * 100}%` }} />
-          <i className="d" style={{ width: `${(drafted / Math.max(rows.length, 1)) * 100}%` }} />
-        </div>
-        <span className="muted small">{done} of {rows.length} final</span>
+        <Seg value={kind} onChange={pickKind} options={KINDS.map((k) => [k, R[k].on ? KIND_LABEL[k] : `${KIND_LABEL[k]} (off)`])} />
+        {sets.length > 0 && (
+          <select aria-label="Set" value={group?.id} onChange={(e) => setSel({ cycleId: cycle.id, groupId: e.target.value, pupilId: '', kind })}>
+            {sets.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+          </select>
+        )}
+        {live && (
+          <>
+            <div style={{ width: 90 }} className="bar" title={`${done} of ${rows.length} final, ${drafted} in draft`}>
+              <i style={{ width: `${(done / Math.max(rows.length, 1)) * 100}%` }} />
+              <i className="d" style={{ width: `${(drafted / Math.max(rows.length, 1)) * 100}%` }} />
+            </div>
+          </>
+        )}
         <div className="grow" />
         {d.templates.some((t) => t.cycleId === cycle.id && t.sheets.some((s) => s.groupId === group.id)) && (
           <button className="btn" onClick={() => d.go('export')} title="Fill in the iSAMS template with the reports marked final">
             <Icon name="up" /> iSAMS file
           </button>
         )}
+        <button className="btn ghost sm" onClick={() => setEditing('edit')} aria-label="Cycle settings"
+          title={`${KIND_LABEL[kind]} reports in ${cycle.name}: ${ruleSummary(setup)}. Click to change the cycle's settings.`}>
+          <Icon name="cog" size={15} />
+        </button>
         <button className="btn primary" onClick={() => setDrafting('set')} disabled={!rows.length}>
           <Icon name="spark" /> Draft the set
         </button>
       </div>
 
-      <div className="rail">
-        <div className="tabs">
-          <Seg value={filter} onChange={setFilter} options={[['all', `All ${rows.length}`], ['open', `To finish ${rows.length - done}`]]} />
+      {!live ? (
+        <div className="write-empty">
+          {!setup.on ? (
+            <div className="empty card">
+              <h2>{KIND_LABEL[kind]} reports are not part of {cycle.name}</h2>
+              <p>The cycle's settings leave them out. Include them to write them this time.</p>
+              <div className="row" style={{ justifyContent: 'center', marginTop: 14 }}>
+                <button className="btn primary" onClick={() => db.cycles.update(cycle.id, { limits: { ...R, [kind]: { ...setup, on: true } } })}>Include {KIND_LABEL[kind]} reports</button>
+                <button className="btn" onClick={() => setEditing('edit')}>Cycle settings</button>
+              </div>
+            </div>
+          ) : (
+            <div className="empty card">
+              <h2>No {KIND_LABEL[kind]} sets yet</h2>
+              <p>Import a class list from iSAMS as {KIND_LABEL[kind]} reports, or make a set under Pupils and sets and choose {KIND_LABEL[kind]} as its type.</p>
+              <div className="row" style={{ justifyContent: 'center', marginTop: 14 }}>
+                <button className="btn primary" onClick={() => d.go('import')}>Import from iSAMS</button>
+                <button className="btn" onClick={() => d.go('pupils')}>Pupils and sets</button>
+              </div>
+            </div>
+          )}
         </div>
-        {shown.map(({ r, p }) => {
-          const w = worst(issues.get(r.id) ?? []);
-          const n = (issues.get(r.id) ?? []).filter((i) => i.level !== 'info').length;
-          return (
-            <button key={r.id} className={`pitem ${active?.r.id === r.id ? 'on' : ''}`} onClick={() => setSel({ cycleId: cycle.id, groupId: group.id, pupilId: p.id })}>
-              <span className={`dot ${r.status}`} title={r.status} />
-              <span className="nm"><b>{p.surname}</b>, {knownAs(p)}</span>
-              {w && <span className={`flag ${w}`} title={`${n} to check`}>{n}</span>}
-            </button>
-          );
-        })}
-        {!rows.length && <p className="muted small" style={{ padding: 14 }}>This set has no pupils. Add them under Pupils and sets.</p>}
-      </div>
-
-      {active ? (
-        <Desk key={`${active.r.id}:${rev}`} cycle={cycle} group={group} report={active.r} pupil={active.p}
-          issues={issues.get(active.r.id) ?? []} move={move} onRedraft={() => setDrafting('one')} />
-      ) : <div className="desk" />}
-
-      <div className="panel">
-        {active && (
-          <>
+      ) : (
+        <>
+          <div className="rail">
             <div className="tabs">
-              <Seg value={tab === 'subjects' && !hasSubjects ? 'checks' : tab} onChange={setTab}
-                options={[
-                  ['checks', `Checks${(issues.get(active.r.id) ?? []).length ? ` ${(issues.get(active.r.id) ?? []).length}` : ''}`],
-                  ['then', 'History'],
-                  ...(hasSubjects ? ([['subjects', 'Subjects']] as [Tab, string][]) : []),
-                  ['phrases', 'Phrases'],
-                ]} />
+              <Seg value={filter} onChange={setFilter} options={[['all', `All ${rows.length}`], ['open', `To finish ${rows.length - done}`]]} />
             </div>
-            <div className="body">
-              {(tab === 'checks' || (tab === 'subjects' && !hasSubjects)) && <Checks issues={issues.get(active.r.id) ?? []} report={active.r} />}
-              {tab === 'then' && <ThenNow report={active.r} pupil={active.p} cycle={cycle} />}
-              {tab === 'subjects' && hasSubjects && <Subjects report={active.r} />}
-              {tab === 'phrases' && <Phrases report={active.r} pupil={active.p} onInsert={() => setRev(rev + 1)} />}
-            </div>
-          </>
-        )}
-      </div>
+            {shown.map(({ r, p }) => {
+              const w = worst(issues.get(r.id) ?? []);
+              const n = (issues.get(r.id) ?? []).filter((i) => i.level !== 'info').length;
+              return (
+                <button key={r.id} className={`pitem ${active?.r.id === r.id ? 'on' : ''}`} onClick={() => setSel({ cycleId: cycle.id, groupId: group.id, pupilId: p.id })}>
+                  <span className={`dot ${r.status}`} title={r.status} />
+                  <span className="nm"><b>{p.surname}</b>, {knownAs(p)}</span>
+                  {w && <span className={`flag ${w}`} title={`${n} to check`}>{n}</span>}
+                </button>
+              );
+            })}
+            {!rows.length && <p className="muted small" style={{ padding: 14 }}>This set has no pupils. Add them under Pupils and sets.</p>}
+          </div>
 
-      {drafting && active && (
-        <DraftDialog cycle={cycle} group={group} reports={rows.map((x) => x.r)} single={drafting === 'one' ? active.r : undefined}
-          onClose={() => setDrafting(null)} onApplied={() => setRev((r) => r + 1)} />
+          {active ? (
+            <Desk key={`${active.r.id}:${rev}`} cycle={cycle} group={group} setup={setup} report={active.r} pupil={active.p}
+              issues={issues.get(active.r.id) ?? []} move={move} onRedraft={() => setDrafting('one')} onPasteGrades={() => setPasting(true)} onSettings={() => setEditing('edit')} />
+          ) : <div className="desk" />}
+
+          <div className="panel">
+            {active && (
+              <>
+                <div className="tabs">
+                  <Seg value={tab === 'subjects' && !hasSubjects ? 'checks' : tab} onChange={setTab}
+                    options={[
+                      ['checks', `Checks${(issues.get(active.r.id) ?? []).length ? ` ${(issues.get(active.r.id) ?? []).length}` : ''}`],
+                      ['then', 'History'],
+                      ...(hasSubjects ? ([['subjects', 'Subjects']] as [Tab, string][]) : []),
+                      ['phrases', 'Phrases'],
+                    ]} />
+                </div>
+                <div className="body">
+                  {(tab === 'checks' || (tab === 'subjects' && !hasSubjects)) && <Checks issues={issues.get(active.r.id) ?? []} report={active.r} />}
+                  {tab === 'then' && <ThenNow report={active.r} pupil={active.p} cycle={cycle} />}
+                  {tab === 'subjects' && hasSubjects && <Subjects report={active.r} />}
+                  {tab === 'phrases' && <Phrases report={active.r} pupil={active.p} onInsert={() => setRev(rev + 1)} />}
+                </div>
+              </>
+            )}
+          </div>
+
+          {pasting && active && (
+            <GradePaste key={active.p.id} pupil={active.p} cycle={cycle} onClose={() => setPasting(false)} next={hasNext ? () => move(1) : undefined} />
+          )}
+          {drafting && active && (
+            <DraftDialog cycle={cycle} group={group} reports={rows.map((x) => x.r)} single={drafting === 'one' ? active.r : undefined}
+              onClose={() => setDrafting(null)} onApplied={() => setRev((r) => r + 1)} />
+          )}
+        </>
       )}
+      {editing && <CycleDialog cycle={editing === 'edit' ? cycle : undefined} focus={kind} onClose={() => setEditing(null)} />}
     </div>
   );
 }
 
-function Desk(props: { cycle: Cycle; group: Group; report: Report; pupil: Pupil; issues: Issue[]; move: (n: number) => void; onRedraft: () => void }) {
+function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; pupil: Pupil; issues: Issue[]; move: (n: number) => void; onRedraft: () => void; onPasteGrades: () => void; onSettings: () => void }) {
   const d = useData();
-  const { report: r, pupil: p, cycle, group } = props;
+  const { report: r, pupil: p, cycle, group, setup } = props;
   const [text, setText] = useState(r.text);
   const [note, setNote] = useState('');
   const ta = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<number>(undefined);
   const latest = useRef(text);
-  const limit = cycle.limits[group.kind];
-  const m = measure(text.trim(), limit); // counted as iSAMS will receive it
+  const m = measure(text.trim(), setup);
   const notes = notesFor(d, r, cycle);
 
   const saved = useRef(r.text);
@@ -233,7 +279,7 @@ function Desk(props: { cycle: Cycle; group: Group; report: Report; pupil: Pupil;
   const setGrade = (k: string, v: string) => db.reports.update(r.id, { grades: { ...r.grades, [k]: v } });
   // Grade columns from the iSAMS template come first, as dropdowns of the values iSAMS accepts.
   const tfields = fieldsFor(d.templates, cycle.id, group.id).filter((f) => f.role === 'grade');
-  const gradeKeys = [...new Set([...tfields.map((f) => f.title), ...Object.keys(r.grades)])];
+  const gradeKeys = [...new Set([...tfields.map((f) => f.title), ...gradeList(setup), ...Object.keys(r.grades)])];
 
   return (
     <div className="desk" onKeyDown={keys}>
@@ -281,6 +327,8 @@ function Desk(props: { cycle: Cycle; group: Group; report: Report; pupil: Pupil;
           </button>
         </div>
 
+        {group.kind !== 'subject' && <AcademicPicture pupil={p} cycle={cycle} report={r} onPaste={props.onPasteGrades} />}
+
         <div className="evidence">
           <div className="spread">
             <h3>Notes this term</h3>
@@ -310,13 +358,18 @@ function Desk(props: { cycle: Cycle; group: Group; report: Report; pupil: Pupil;
           </div>
         )}
 
+        <div className="guide small spread">
+          <span>
+            <b>This cycle:</b> {ruleSummary(setup)}{setup.target === 'required' ? ', target required' : setup.target === 'off' ? ', no target needed' : ''}{setup.paragraphs ? ', paragraphs allowed' : ''}
+            {setup.guidance.trim() && <span className="muted"> · {setup.guidance.trim()}</span>}
+          </span>
+          <button className="btn ghost sm" onClick={props.onSettings}>Change</button>
+        </div>
         <div className="paper">
           <textarea ref={ta} value={text} lang="en-GB" spellCheck autoFocus onChange={(e) => change(e.target.value)} onBlur={flush}
             placeholder={`Write ${knownAs(p)}'s report here, or use Draft the set for a first version in your voice.`} />
           <footer>
-            <span className={`meter ${m.over || m.under ? 'over' : ''}`} title={m.min ? `iSAMS accepts ${m.min} to ${m.max} ${m.unit}` : undefined}>
-              {m.n} / {m.min ? `${m.min}–` : ''}{m.max} {m.unit}
-            </span>
+            <LengthMeter m={m} setup={setup} />
             <div className="grow" />
             <button className="btn ghost sm" onClick={props.onRedraft} title="Build a prompt to redraft this one report"><Icon name="spark" size={14} /> Redraft</button>
             <button className="btn ghost sm" disabled={!text.trim()} onClick={async () => { await copyText(text.trim()); db.reports.update(r.id, { copied: true }); d.toast('Report copied'); }}>
@@ -333,6 +386,26 @@ function Desk(props: { cycle: Cycle; group: Group; report: Report; pupil: Pupil;
         </p>
       </div>
     </div>
+  );
+}
+
+/** The count, with a bar marking the minimum and maximum against the hard maximum. */
+function LengthMeter({ m, setup }: { m: ReturnType<typeof measure>; setup: Rule }) {
+  const unit = setup.unit === 'words' ? 'words' : setup.spaces ? 'chars' : 'chars (no spaces)';
+  const at = (n: number) => `${Math.min(100, (n / m.hard) * 100)}%`;
+  const say = {
+    empty: '', ok: 'within the range', short: 'under the minimum', long: 'over the maximum', over: 'over the hard limit',
+  }[m.state];
+  return (
+    <span className="row" style={{ gap: 8, flexWrap: 'nowrap' }}
+      title={`${m.min ? `Minimum ${m.min}, ` : ''}maximum ${m.max}, hard limit ${m.hard} ${m.unit}${say ? `; this is ${say}` : ''}`}>
+      <span className="lenbar" aria-hidden>
+        <i className={m.state} style={{ width: at(m.n) }} />
+        {m.min > 0 && <b style={{ left: at(m.min) }} />}
+        {m.hard > m.max && <b style={{ left: at(m.max) }} />}
+      </span>
+      <span className={`meter ${m.state}`}>{m.n} / {setup.hardMin && m.min ? `${m.min}–` : ''}{m.max} {unit}{m.state === 'over' ? ' · over the hard limit' : ''}</span>
+    </span>
   );
 }
 

@@ -1,5 +1,6 @@
 import type { Cycle, Group, Report } from '../types';
 import type { Data } from '../ui';
+import { analyse, chosen, gridText, type SheetRow } from './grades';
 import { buildPrompt, type PupilBrief } from './prompt';
 import { fingerprint, pickExemplars } from './voice';
 
@@ -15,11 +16,19 @@ export function previousReports(d: Data, r: Report, cycle: Cycle): Report[] {
     .sort((a, b) => (d.cycleMap.get(b.cycleId)?.date ?? '').localeCompare(d.cycleMap.get(a.cycleId)?.date ?? ''));
 }
 
-/** This cycle's subject reports on the pupil, for tutor and housemaster reports. */
+/** This cycle's subject reports on the pupil, for tutor and houseparent reports. */
 export function subjectReports(d: Data, r: Report): Report[] {
   return d.reports
     .filter((x) => x.pupilId === r.pupilId && x.cycleId === r.cycleId && x.kind === 'subject' && x.id !== r.id && x.text.trim())
     .sort((a, b) => a.subject.localeCompare(b.subject));
+}
+
+/** The pupil's grades in every subject this cycle: colleagues' subject entries that carry grades, as pasted from iSAMS. */
+export function sheetFor(d: Pick<Data, 'reports'>, pupilId: string, cycleId: string): SheetRow[] {
+  return d.reports
+    .filter((x) => x.pupilId === pupilId && x.cycleId === cycleId && x.kind === 'subject' && !x.mine && Object.values(x.grades).some((v) => v.trim()))
+    .sort((a, b) => a.subject.localeCompare(b.subject))
+    .map((x) => ({ subject: x.subject || 'Subject', set: '', author: x.author, date: '', grades: x.grades }));
 }
 
 export function notesFor(d: Data, r: Report, cycle: Cycle) {
@@ -31,7 +40,11 @@ export function notesFor(d: Data, r: Report, cycle: Cycle) {
 }
 
 export function makeBrief(d: Data, r: Report, cycle: Cycle, withCurrent = false): PupilBrief {
+  const sheet = r.kind === 'subject' ? [] : sheetFor(d, r.pupilId, r.cycleId);
+  const a = sheet.length ? analyse(sheet) : null;
   return {
+    grid: a ? { keys: a.keys, text: gridText(sheet, a.keys) } : undefined,
+    headlines: a ? chosen(a, r.focus).map((h) => `${h.tone === 'strength' ? 'Strength' : 'Needs support'}: ${h.text}`) : [],
     pupil: d.pupilMap.get(r.pupilId)!,
     grades: r.grades,
     notes: notesFor(d, r, cycle),

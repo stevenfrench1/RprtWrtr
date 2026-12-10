@@ -199,10 +199,14 @@ describe('iSAMS report template', () => {
 
   it('blocks a report under the template minimum as well as over the maximum', () => {
     const pupil: Pupil = { id: 'p', isamsId: '', forename: 'Toby', preferred: '', surname: 'Ashdown', gender: 'm', genderSrc: 'file', year: '', form: '', house: '' };
-    const ctx = { pupil, roster: [pupil], kind: 'house' as const, others: [], limit: { unit: 'chars' as const, min: 300, max: 600 } };
+    const ctx = { pupil, roster: [pupil], kind: 'house' as const, others: [], limit: { unit: 'chars' as const, min: 300, max: 600, hard: 600, hardMin: true } };
     expect(runChecks(text(250), ctx).find((i) => i.id === 'length')?.level).toBe('error');
     expect(runChecks(text(420), ctx).find((i) => i.id === 'length')).toBeUndefined();
     expect(runChecks(text(650), ctx).find((i) => i.id === 'length')?.msg).toMatch(/Over/);
+    // A minimum the teacher set for themselves stays a warning.
+    const soft = { ...ctx, limit: { ...ctx.limit, hardMin: false } };
+    expect(runChecks(text(250), soft).find((i) => i.id === 'length')).toBeUndefined();
+    expect(runChecks(text(250), soft).find((i) => i.id === 'short')?.level).toBe('warn');
   });
 
   it('carries the stored file through a backup', () => {

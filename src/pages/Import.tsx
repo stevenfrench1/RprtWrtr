@@ -3,6 +3,7 @@ import { db, newCycle, saveSettings } from '../db';
 import { importReports, importRoster } from '../lib/importer';
 import { autoMap, classify, parseFile, parseText, signature, TARGET_LABEL, toRows, type Sheet, type Target } from '../lib/isams';
 import { isDocument, readDocument, type Line } from '../lib/docs';
+import { looksLikeGradeSheet } from '../lib/grades';
 import { tableSheet } from '../lib/segment';
 import { imageFromClipboard, readImage, type ReadRow } from '../lib/ocr';
 import { KIND_LABEL, type Kind } from '../types';
@@ -260,7 +261,9 @@ export function ImportPage() {
             <summary className="muted small">Or paste rows copied from a spreadsheet or an iSAMS grid</summary>
             <div className="stack" style={{ marginTop: 8 }}>
               <textarea rows={5} value={paste} onChange={(e) => setPaste(e.target.value)} placeholder={'School ID\tForename\tSurname\tSet\n…'} />
-              <div><button className="btn" disabled={!paste.trim()} onClick={() => load(parseText(paste))}>Read pasted rows</button></div>
+              <div><button className="btn" disabled={!paste.trim()} onClick={() => looksLikeGradeSheet(paste)
+                ? setError("That is one pupil's grade summary rather than rows of a table. Open the pupil (in a tutor or house set on the Write screen, or under Pupils and sets) and use Paste grades from iSAMS there.")
+                : load(parseText(paste))}>Read pasted rows</button></div>
             </div>
           </details>
           <div className="card stack">

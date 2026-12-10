@@ -1,6 +1,8 @@
 import { blankReport, db, newCycle, uid } from '../db';
 import {
   DEFAULT_LIMITS,
+  gradeList,
+  rule,
   type Cycle,
   type Group,
   type IsamsTemplate,
@@ -122,12 +124,17 @@ export async function saveTemplate(parsed: ParsedTemplate, fileName: string, byt
     if (!cycle) cycle = newCycle(info.cycleName || fileName, info.end || undefined, false, DEFAULT_LIMITS);
     cycle.isamsId = info.cycleId || cycle.isamsId;
     if (info.end && fresh) cycle.date = info.end;
+    // iSAMS counts every character, spaces included, and refuses anything outside its range, so both ends are hard.
+    // Grade columns become the cycle's grade headings for that type of report.
     parsed.sheets.forEach((s, i) => {
+      const kind = ch.sheets[i]?.kind ?? s.kind;
+      const cur = rule(cycle!.limits[kind]);
       const f = s.fields.find((x) => x.role === 'comment');
-      if (f && (f.max || f.min)) {
-        const kind = ch.sheets[i]?.kind ?? s.kind;
-        cycle!.limits = { ...cycle!.limits, [kind]: { unit: 'chars', max: f.max || cycle!.limits[kind].max, ...(f.min ? { min: f.min } : {}) } };
-      }
+      const grades = [...new Set([...gradeList(cur), ...s.fields.filter((x) => x.role === 'grade').map((x) => x.title)])].join(', ');
+      const len = f && (f.max || f.min)
+        ? { unit: 'chars' as const, spaces: true, min: f.min, max: f.max || cur.max, hard: f.max || cur.hard, hardMin: f.min > 0 }
+        : {};
+      cycle!.limits = { ...cycle!.limits, [kind]: rule({ ...cur, ...len, on: true, grades }) };
     });
     if (ch.makeCurrent) {
       await db.cycles.bulkPut(cycles.filter((c) => c.id !== cycle!.id && c.current).map((c) => ({ ...c, current: false })));

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AppSettings, Cycle, Group, IsamsTemplate, Lesson, Note, Pupil, Report } from './types';
 
 export interface Data {
@@ -57,14 +57,19 @@ export function Icon({ name, size = 16 }: { name: string; size?: number }) {
 }
 
 export function Dialog(props: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; narrow?: boolean; head?: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
+    const h = (e: KeyboardEvent) => {
+      // Only the dialog on top closes; one opened from inside another leaves its parent open.
+      const all = document.querySelectorAll('.dialog');
+      if (e.key === 'Escape' && all[all.length - 1] === ref.current) props.onClose();
+    };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
   });
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}>
-      <div className={`dialog ${props.narrow ? 'narrow' : ''}`} role="dialog" aria-label={props.title}>
+      <div ref={ref} className={`dialog ${props.narrow ? 'narrow' : ''}`} role="dialog" aria-label={props.title}>
         <header>
           <h2>{props.title}</h2>
           {props.head}
@@ -101,17 +106,19 @@ export function Field(props: { label: string; hint?: string; children: ReactNode
 }
 
 /** A text input that edits a local copy and commits when you leave it. */
-export function Commit(props: { value: string; onCommit: (v: string) => void; area?: boolean; rows?: number; placeholder?: string; type?: string; style?: React.CSSProperties }) {
+export function Commit(props: { value: string; onCommit: (v: string) => void; area?: boolean; rows?: number; placeholder?: string; type?: string; style?: React.CSSProperties; disabled?: boolean; min?: number; 'aria-label'?: string }) {
   const [v, setV] = useState(props.value);
   useEffect(() => setV(props.value), [props.value]);
   const common = {
     value: v,
     placeholder: props.placeholder,
     style: props.style,
+    disabled: props.disabled,
+    'aria-label': props['aria-label'],
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setV(e.target.value),
     onBlur: () => v !== props.value && props.onCommit(v),
   };
-  return props.area ? <textarea rows={props.rows ?? 3} {...common} /> : <input type={props.type ?? 'text'} {...common} />;
+  return props.area ? <textarea rows={props.rows ?? 3} {...common} /> : <input type={props.type ?? 'text'} min={props.min} {...common} />;
 }
 
 export async function copyText(text: string) {
