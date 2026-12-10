@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { db, saveSettings } from '../db';
+import { notesBehind } from '../lib/brief';
 import { fingerprint, pickExemplars } from '../lib/voice';
 import { fullName, type Voice } from '../types';
 import { Commit, Field, Icon, useData } from '../ui';
@@ -19,7 +20,8 @@ export function VoicePage() {
   const set = (patch: Partial<Voice>) => saveSettings({ voice: { ...v, ...patch } });
   const mine = useMemo(() => d.reports.filter((r) => r.mine && r.status === 'final' && r.text.trim().length > 120), [d.reports]);
   const print = useMemo(() => fingerprint(mine, d.pupilMap), [mine, d.pupilMap]);
-  const auto = useMemo(() => pickExemplars(mine, [], 'subject').map((r) => r.id), [mine]);
+  const withNotes = useMemo(() => new Set(mine.filter((r) => notesBehind(d, r).length).map((r) => r.id)), [mine, d]); // eslint-disable-line
+  const auto = useMemo(() => pickExemplars(mine, [], 'subject', 4, (r) => withNotes.has(r.id)).map((r) => r.id), [mine, withNotes]);
   const chosen = v.exemplarIds.filter((id) => mine.some((r) => r.id === id));
   const toggle = (id: string) => set({ exemplarIds: chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id].slice(-6) });
   const lessons = [...d.lessons].sort((a, b) => b.date.localeCompare(a.date));
@@ -84,7 +86,7 @@ export function VoicePage() {
         {mine.length > 0 && (
           <>
             <p className="muted small">
-              Each prompt includes a handful of your reports as models, with names removed. {chosen.length ? `You have chosen ${chosen.length}.` : 'The app picks a recent spread automatically (marked below); tick up to six to choose your own best work instead.'}
+              Each prompt includes a handful of your reports as models, with names removed. {withNotes.size > 0 && `Where the notes a report was written from are on file (marked below), they go in beside it, so the drafts learn how you turn notes into a report. `}{chosen.length ? `You have chosen ${chosen.length}.` : 'The app picks a recent spread automatically (marked below); tick up to six to choose your own best work instead.'}
             </p>
             <div className="tablewrap" style={{ maxHeight: 380 }}>
               <table>
@@ -99,6 +101,7 @@ export function VoicePage() {
                           <b style={{ fontWeight: 600 }}>{p ? fullName(p) : 'Pupil'}</b>
                           <div className="muted small">{d.cycleMap.get(r.cycleId)?.name}</div>
                           {!chosen.length && auto.includes(r.id) && <span className="pill info">auto</span>}
+                          {withNotes.has(r.id) && <span className="pill">with notes</span>}
                         </td>
                         <td className="past">{r.text.length > 260 ? `${r.text.slice(0, 260)}…` : r.text}</td>
                       </tr>

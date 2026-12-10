@@ -20,21 +20,28 @@ const decode = (s: string) =>
 
 const clean = (s: string) => s.replace(/[ \t ]+/g, ' ').trim();
 
-/** Paragraphs and table rows from the main part of a Word document. */
+/** Paragraphs and table rows from the main part of a Word document. A short paragraph set all in bold counts as a heading. */
 export function xmlLines(xml: string): Line[] {
   const out: Line[] = [];
-  const re = /<(\/?)w:(tbl|tr|tc|p|t|tab|br|cr|pStyle)\b([^>]*?)(\/?)>/g;
+  const re = /<(\/?)w:(tbl|tr|tc|p|pPr|r|t|tab|br|cr|pStyle|rStyle|b)\b([^>]*?)(\/?)>/g;
   let depth = 0;
   let cells: string[] = [];
   let cell: string[] = [];
   let para = '';
   let heading = false;
+  let inPPr = false;
+  let inRun = false;
+  let runBold = false;
+  let boldChars = 0;
+  let plainChars = 0;
   const endPara = () => {
     const text = clean(para);
+    const strong = boldChars > 0 && plainChars === 0 && text.length <= 80;
     if (depth > 0) text && cell.push(text);
-    else if (text) out.push({ text, ...(heading ? { heading } : {}) });
+    else if (text) out.push({ text, ...(heading || strong ? { heading: true } : {}) });
     para = '';
     heading = false;
+    boldChars = plainChars = 0;
   };
   let m: RegExpExecArray | null;
   while ((m = re.exec(xml))) {
@@ -43,14 +50,27 @@ export function xmlLines(xml: string): Line[] {
       if (close || selfClose) continue;
       const end = xml.indexOf('</w:t>', re.lastIndex);
       if (end < 0) break;
-      para += decode(xml.slice(re.lastIndex, end));
+      const t = decode(xml.slice(re.lastIndex, end));
+      para += t;
+      const n = t.trim().length;
+      if (inRun && runBold) boldChars += n;
+      else plainChars += n;
       re.lastIndex = end;
     } else if (tag === 'tab') para += ' ';
     else if (tag === 'br' || tag === 'cr') {
       if (depth > 0) para += ' ';
       else endPara();
     } else if (tag === 'pStyle') heading = /w:val="(Heading|Title|Subtitle)/i.test(attrs);
-    else if (tag === 'p') {
+    else if (tag === 'pPr') inPPr = !close && !selfClose;
+    else if (tag === 'r') {
+      inRun = !close && !selfClose;
+      runBold = false;
+    } else if (tag === 'b') {
+      // <w:b/> in a run's properties; the one in a paragraph's own properties only marks the pilcrow.
+      if (inRun && !inPPr) runBold = !/w:val="(0|false|off)"/i.test(attrs);
+    } else if (tag === 'rStyle') {
+      if (inRun && /w:val="(Strong|Bold)/i.test(attrs)) runBold = true;
+    } else if (tag === 'p') {
       if (close || selfClose) endPara();
     } else if (tag === 'tbl') depth += close ? -1 : 1;
     else if (depth === 1 && close) {
@@ -67,6 +87,50 @@ export function xmlLines(xml: string): Line[] {
   return out;
 }
 
+const unmark = (s: string) =>
+  s
+    .replace(/\*\*(\S(?:.*?\S)?)\*\*/g, '$1')
+    .replace(/(^|[\s(])__(\S(?:.*?\S)?)__(?=$|[\s.,;:)])/g, '$1$2')
+    .replace(/^\*\*\s*|\s*\*\*$/g, '')
+    .trim();
+
+/**
+ * Text pasted in from a chat assistant keeps its markdown: "### Name" and "**Name**" headings,
+ * and bold marks inside the prose. Turn the headings into headings and drop the marks.
+ * A bold heading that Word broke in two ("**Ha", then "rrington Felix**") is mended.
+ */
+export function tidyLines(lines: Line[]): Line[] {
+  const out: Line[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (l.cells) {
+      const cells = l.cells.map(unmark);
+      out.push({ text: cells.filter(Boolean).join(' '), cells });
+      continue;
+    }
+    let t = l.text;
+    let heading = !!l.heading;
+    const next = lines[i + 1];
+    if (next && !next.cells && /^\*\*(?!.*\*\*)/.test(t) && /^(?!.*\*\*.*\*\*).+\*\*$/.test(next.text) && t.length + next.text.length < 70) {
+      t += (/^\p{Ll}/u.test(next.text) ? '' : ' ') + next.text;
+      i++;
+    }
+    const hash = t.match(/^#{1,6}\s+(.*?)[\s#]*$/);
+    if (hash) {
+      t = hash[1];
+      heading = true;
+    }
+    const bold = t.match(/^(\*\*|__)(.+?)\1\s*:?$/);
+    if (bold && !/\*\*|__/.test(bold[2]) && bold[2].length <= 80) {
+      t = bold[2];
+      heading = true;
+    }
+    t = unmark(t);
+    if (t) out.push({ text: t, ...(heading ? { heading: true } : {}) });
+  }
+  return out;
+}
+
 export function docxLines(buf: Uint8Array): Line[] {
   let files: Record<string, Uint8Array>;
   try {
@@ -76,7 +140,7 @@ export function docxLines(buf: Uint8Array): Line[] {
   }
   const xml = files['word/document.xml'];
   if (!xml) throw new Error('it is not a Word document (.docx)');
-  return xmlLines(strFromU8(xml));
+  return tidyLines(xmlLines(strFromU8(xml)));
 }
 
 export interface Item {
@@ -185,7 +249,7 @@ export async function pdfLines(buf: Uint8Array): Promise<Line[]> {
     pages.push(pageLines(items));
   }
   await task.destroy();
-  return dropRepeats(pages);
+  return tidyLines(dropRepeats(pages));
 }
 
 export const isDocument = (name: string) => /\.(docx|docm|doc|pdf)$/i.test(name);

@@ -1,5 +1,5 @@
 import { knownAs, type Pupil, type Report } from '../types';
-import { splitSentences, wordCount } from './checks';
+import { AI_TELLS, splitSentences, wordCount } from './checks';
 
 /** Swap a pupil's own name for a neutral marker so a sentence can be reused. */
 export function neutralise(text: string, p?: Pupil) {
@@ -55,21 +55,30 @@ export function fingerprint(mine: Report[], pupils: Map<string, Pupil>): string[
   return lines;
 }
 
-/** A spread of the teacher's past reports to imitate: varied pupils and lengths. */
-export function pickExemplars(mine: Report[], chosen: string[], kind: Report['kind'], n = 4): Report[] {
+/**
+ * A spread of the teacher's past reports to imitate: varied pupils and lengths. Up to half are reports
+ * whose notes are on file (`paired`), since they show how the teacher turns notes into a report.
+ */
+export function pickExemplars(mine: Report[], chosen: string[], kind: Report['kind'], n = 4, paired: (r: Report) => boolean = () => false): Report[] {
   const pool = mine.filter((r) => r.text.trim().length > 120);
   const picked = pool.filter((r) => chosen.includes(r.id));
   if (picked.length) return picked.slice(0, 6);
   const sameKind = pool.filter((r) => r.kind === kind);
-  const src = (sameKind.length >= 2 ? sameKind : pool).slice().sort((a, b) => b.updatedAt - a.updatedAt);
+  // Reports free of the wording the checks flag as machine-written go first: the examples set the voice.
+  const tells = (r: Report) => AI_TELLS.filter(([re]) => re.test(r.text)).length;
+  const src = (sameKind.length >= 2 ? sameKind : pool).slice().sort((a, b) => tells(a) - tells(b) || b.updatedAt - a.updatedAt);
   const out: Report[] = [];
   const seenPupil = new Set<string>();
-  for (const r of src) {
-    if (seenPupil.has(r.pupilId)) continue;
-    seenPupil.add(r.pupilId);
-    out.push(r);
-    if (out.length === n) break;
-  }
+  const take = (rs: Report[], upTo: number) => {
+    for (const r of rs) {
+      if (out.length >= upTo) return;
+      if (seenPupil.has(r.pupilId) || out.includes(r)) continue;
+      seenPupil.add(r.pupilId);
+      out.push(r);
+    }
+  };
+  take(src.filter(paired), Math.ceil(n / 2));
+  take(src, n);
   return out;
 }
 

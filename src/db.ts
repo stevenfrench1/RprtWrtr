@@ -10,6 +10,7 @@ import {
   type Pupil,
   type Report,
 } from './types';
+import { guessDate } from './lib/isams';
 
 class DB extends Dexie {
   pupils!: Table<Pupil, string>;
@@ -57,6 +58,13 @@ export async function saveSettings(patch: Partial<AppSettings>) {
 
 export function newCycle(name: string, date = today(), current = false, limits = DEFAULT_LIMITS): Cycle {
   return { id: uid(), name, date, current, limits: structuredClone(limits) };
+}
+
+/** A cycle named on an import screen: dated from its name, and made current only if it is the first and not long past. */
+export function importedCycle(name: string, first: boolean, limits?: Cycle['limits']): Cycle {
+  const date = guessDate(name, today());
+  const recent = Date.parse(date) >= Date.now() - 120 * 864e5;
+  return newCycle(name, date, first && recent, limits);
 }
 
 export async function setCurrentCycle(id: string) {
