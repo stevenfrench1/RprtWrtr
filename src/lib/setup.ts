@@ -31,7 +31,7 @@ export function splitValues(pupils: Pupil[], by: Exclude<SplitBy, 'one'>): strin
 export function planSets(pupils: Pupil[], by: SplitBy, name: string): { name: string; pupilIds: string[] }[] {
   if (by === 'one' || !splitValues(pupils, by).length) return [{ name: name.trim(), pupilIds: pupils.map((p) => p.id) }];
   return splitValues(pupils, by).map((v) => ({
-    name: by === 'year' ? `Year ${v}` : v,
+    name: by === 'year' && /^\d+$/.test(v) ? `Year ${v}` : v,
     pupilIds: pupils.filter((p) => (by === 'form' ? p.form : p.year).trim() === v).map((p) => p.id),
   }));
 }

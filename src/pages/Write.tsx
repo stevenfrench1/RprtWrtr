@@ -5,7 +5,7 @@ import { gradesBefore, lastTargetFor, myWriting, notesFor, previousReports, subj
 import { measure, runChecks, worst, type Issue } from '../lib/checks';
 import { gradeChanges, targetOf } from '../lib/progress';
 import { looksPast } from '../lib/setup';
-import { fieldsFor } from '../lib/templates';
+import { fileParts, fieldsFor } from '../lib/templates';
 import { learnLesson, personalise, phraseBank } from '../lib/voice';
 import { fullName, gradeList, KIND_LABEL, KINDS, knownAs, rules, ruleSummary, VERDICT_LABEL, type Cycle, type Group, type Kind, type Pupil, type Report, type Rule, type Verdict } from '../types';
 import { byName, Change, Commit, copyText, Icon, Seg, useData } from '../ui';
@@ -34,6 +34,7 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   const pastOnly = !!cycle && !sel.cycleId && looksPast(cycle, d.reports, today());
   const live = !!cycle && !!group && setup.on && !pastOnly;
   const [filter, setFilter] = useState<'all' | 'open'>('all');
+  const [yearPick, setYearPick] = useState('');
   const [tab, setTab] = useState<Tab>('checks');
   const [drafting, setDrafting] = useState<'set' | 'one' | null>(null);
   const [pasting, setPasting] = useState(false);
@@ -44,13 +45,21 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
     if (live) ensureReports(cycle.id, group, d.settings.voice.teacherName, gradeList(setup));
   }, [cycle?.id, group?.id, group?.pupilIds.length, live, setup.grades]); // eslint-disable-line
 
+  // A set whose pupils come from one iSAMS file per year group is listed year group by year group.
+  const parts = useMemo(() => (live ? fileParts(d.templates, cycle.id, group.id) : []), [d.templates, cycle?.id, group?.id, live]); // eslint-disable-line
+  const partOf = (pupilId: string) => {
+    const i = parts.findIndex((x) => x.pupilIds.has(pupilId));
+    return i < 0 ? parts.length : i;
+  };
   const rows = useMemo(() => {
     if (!live) return [];
     return d.reports
       .filter((r) => r.cycleId === cycle.id && r.groupId === group.id && r.mine && d.pupilMap.has(r.pupilId))
       .map((r) => ({ r, p: d.pupilMap.get(r.pupilId)! }))
-      .sort((a, b) => byName(a.p, b.p));
-  }, [d.reports, d.pupilMap, cycle?.id, group?.id, live]); // eslint-disable-line
+      .sort((a, b) => partOf(a.p.id) - partOf(b.p.id) || byName(a.p, b.p));
+  }, [d.reports, d.pupilMap, cycle?.id, group?.id, live, parts]); // eslint-disable-line
+  const year = parts.some((x) => x.label === yearPick) ? yearPick : '';
+  const partName = (pupilId: string) => parts[partOf(pupilId)]?.label ?? 'Not in any file';
 
   const roster = useMemo(() => rows.map((x) => x.p), [rows]);
   const issues = useMemo(() => {
@@ -74,17 +83,19 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   if (!cycle || !d.groups.length || pastOnly)
     return <SetUp cycle={cycle} picked={!!sel.cycleId} onUseCycle={(id) => setSel({ ...sel, cycleId: id })} />;
 
-  const active = rows.find((x) => x.p.id === sel.pupilId) ?? rows[0];
-  const shown = rows.filter((x) => filter === 'all' || x.r.status !== 'final');
+  const inYear = year ? rows.filter((x) => partName(x.p.id) === year) : rows;
+  const active = rows.find((x) => x.p.id === sel.pupilId) ?? inYear[0];
+  const shown = inYear.filter((x) => filter === 'all' || x.r.status !== 'final');
+  const doneIn = inYear.filter((x) => x.r.status === 'final').length;
   const done = rows.filter((x) => x.r.status === 'final').length;
   const drafted = rows.filter((x) => x.r.status === 'draft').length;
   const move = (step: number) => {
-    const i = rows.findIndex((x) => x.r.id === active?.r.id);
-    const next = rows[i + step];
+    const i = inYear.findIndex((x) => x.r.id === active?.r.id);
+    const next = inYear[i + step];
     if (next && group) setSel({ ...sel, cycleId: cycle.id, groupId: group.id, pupilId: next.p.id });
   };
   const hasSubjects = kind !== 'subject';
-  const hasNext = !!active && rows.findIndex((x) => x.r.id === active.r.id) < rows.length - 1;
+  const hasNext = !!active && inYear.findIndex((x) => x.r.id === active.r.id) < inYear.length - 1;
   const pickKind = (k: Kind) => setSel({ cycleId: cycle.id, groupId: d.groups.find((g) => g.kind === k)?.id ?? '', pupilId: '', kind: k });
 
   return (
@@ -117,8 +128,8 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
           title={`${KIND_LABEL[kind]} reports in ${cycle.name}: ${ruleSummary(setup)}. Click to change the cycle's settings.`}>
           <Icon name="cog" size={15} />
         </button>
-        <button className="btn primary" onClick={() => setDrafting('set')} disabled={!rows.length}>
-          <Icon name="spark" /> Draft the set
+        <button className="btn primary" onClick={() => setDrafting('set')} disabled={!inYear.length}>
+          <Icon name="spark" /> {year ? `Draft the ${year}` : 'Draft the set'}
         </button>
       </div>
 
@@ -147,18 +158,34 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
       ) : (
         <>
           <div className="rail">
-            <div className="tabs">
-              <Seg value={filter} onChange={setFilter} options={[['all', `All ${rows.length}`], ['open', `To finish ${rows.length - done}`]]} />
+            <div className="tabs stack" style={{ gap: 6 }}>
+              {parts.length > 0 && (
+                <select aria-label="Year group" value={year} onChange={(e) => setYearPick(e.target.value)} style={{ width: '100%' }}>
+                  <option value="">All year groups ({rows.length})</option>
+                  {parts.map((x) => <option key={x.label} value={x.label}>{x.label} ({rows.filter((y) => x.pupilIds.has(y.p.id)).length})</option>)}
+                </select>
+              )}
+              <Seg value={filter} onChange={setFilter} options={[['all', `All ${inYear.length}`], ['open', `To finish ${inYear.length - doneIn}`]]} />
             </div>
-            {shown.map(({ r, p }) => {
+            {shown.map(({ r, p }, i) => {
               const w = worst(issues.get(r.id) ?? []);
               const n = (issues.get(r.id) ?? []).filter((i) => i.level !== 'info').length;
+              const part = parts.length && !year ? partName(p.id) : '';
+              const inPart = part ? rows.filter((x) => partName(x.p.id) === part) : [];
               return (
-                <button key={r.id} className={`pitem ${active?.r.id === r.id ? 'on' : ''}`} onClick={() => setSel({ cycleId: cycle.id, groupId: group.id, pupilId: p.id })}>
-                  <span className={`dot ${r.status}`} title={r.status} />
-                  <span className="nm"><b>{p.surname}</b>, {knownAs(p)}</span>
-                  {w && <span className={`flag ${w}`} title={`${n} to check`}>{n}</span>}
-                </button>
+                <div key={r.id}>
+                  {part && (i === 0 || partName(shown[i - 1].p.id) !== part) && (
+                    <div className="rail-h">
+                      <span>{part}</span>
+                      <span className="muted">{inPart.filter((x) => x.r.status === 'final').length} of {inPart.length} final</span>
+                    </div>
+                  )}
+                  <button className={`pitem ${active?.r.id === r.id ? 'on' : ''}`} onClick={() => setSel({ cycleId: cycle.id, groupId: group.id, pupilId: p.id })}>
+                    <span className={`dot ${r.status}`} title={r.status} />
+                    <span className="nm"><b>{p.surname}</b>, {knownAs(p)}</span>
+                    {w && <span className={`flag ${w}`} title={`${n} to check`}>{n}</span>}
+                  </button>
+                </div>
               );
             })}
             {!rows.length && <p className="muted small" style={{ padding: 14 }}>This set has no pupils. Add them under Pupils and sets.</p>}
@@ -195,7 +222,7 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
             <GradePaste key={active.p.id} pupil={active.p} cycle={cycle} onClose={() => setPasting(false)} next={hasNext ? () => move(1) : undefined} />
           )}
           {drafting && active && (
-            <DraftDialog cycle={cycle} group={group} reports={rows.map((x) => x.r)} single={drafting === 'one' ? active.r : undefined}
+            <DraftDialog cycle={cycle} group={group} reports={inYear.map((x) => x.r)} single={drafting === 'one' ? active.r : undefined}
               onClose={() => setDrafting(null)} onApplied={() => setRev((r) => r + 1)} />
           )}
         </>
@@ -276,7 +303,7 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
   };
   const setGrade = (k: string, v: string) => db.reports.update(r.id, { grades: { ...r.grades, [k]: v } });
   // Grade columns from the iSAMS template come first, as dropdowns of the values iSAMS accepts.
-  const tfields = fieldsFor(d.templates, cycle.id, group.id).filter((f) => f.role === 'grade');
+  const tfields = fieldsFor(d.templates, cycle.id, group.id, p.id).filter((f) => f.role === 'grade');
   const gradeKeys = [...new Set([...tfields.map((f) => f.title), ...gradeList(setup), ...Object.keys(r.grades)])];
 
   return (
@@ -286,7 +313,7 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
           <div>
             <h1>{fullName(p)}</h1>
             <p className="muted" style={{ marginTop: 4 }}>
-              {[p.year && `Year ${p.year}`, p.form, p.house, group.subject || KIND_LABEL[group.kind]].filter(Boolean).join(' · ')}
+              {[p.year && (/^\d+$/.test(p.year.trim()) ? `Year ${p.year.trim()}` : p.year), p.form, p.house, group.subject || KIND_LABEL[group.kind]].filter(Boolean).join(' · ')}
 
             </p>
           </div>

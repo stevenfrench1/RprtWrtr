@@ -2,25 +2,32 @@ import { useMemo, useState } from 'react';
 import { db, saveSettings, today } from '../db';
 import { guessGender, pronounState } from '../lib/names';
 import {
+  andList,
+  cycleFiles,
   downloadFilled,
-  filledName,
+  downloadName,
+  fileLabel,
   findConflicts,
   findPupil,
   matchCycle,
   matchGroup,
   planExport,
+  roundCycle,
   rowName,
   saveTemplate,
   templateKey,
+  yearGroup,
   type SheetChoice,
 } from '../lib/templates';
 import type { ParsedTemplate } from '../lib/xlsxTemplate';
-import { KIND_LABEL, type IsamsTemplate, type Kind, type TemplateField } from '../types';
+import { KIND_LABEL, type Cycle, type IsamsTemplate, type Kind, type TemplateField } from '../types';
 import { Field, Icon, Seg, useData } from '../ui';
 
 const day = (iso: string, opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long' }) =>
   iso ? new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-GB', { ...opts, timeZone: 'UTC' }) : '';
 const stamp = (iso: string) => (iso ? `${day(iso, { day: 'numeric', month: 'short' })}${iso.length > 10 ? `, ${iso.slice(11, 16)}` : ''}` : '');
+const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const inWords = (n: number) => WORDS[n] ?? String(n);
 const when = (ms: number) => new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 /** "closes tomorrow", "closed 11 December" and so on, from the template's end date. */
@@ -51,11 +58,19 @@ export function TemplateReview(props: {
   const d = useData();
   const { parsed } = props;
   const { info } = parsed;
-  const before = d.templates.find((t) => t.key === templateKey(info));
-  const cycle = matchCycle(info, d.cycles);
+  const key = templateKey(info);
+  const before = d.templates.find((t) => t.key === key);
+  const year = yearGroup(info.cycleName);
+  // The cycle it went to before; else the cycle holding another year group's file from the same round.
+  const matched = matchCycle(info, d.cycles, d.templates);
+  const round = roundCycle(info, d.templates, d.cycles);
+  const [cycleId, setCycleId] = useState(() => (matched ?? round)?.id ?? '');
+  const cycle = cycleId ? d.cycleMap.get(cycleId) : undefined;
+  const othersIn = (c?: Cycle) => (c ? cycleFiles(d.templates, c.id).filter((t) => t.key !== key) : []);
+  const others = othersIn(cycle);
   const [choices, setChoices] = useState<SheetChoice[]>(() =>
     parsed.sheets.map((s) => {
-      const g = matchGroup(s, d.groups, before);
+      const g = matchGroup(s, d.groups, before, othersIn((matched ?? round) && d.cycleMap.get((matched ?? round)!.id)));
       return { groupId: g?.id ?? '', name: g?.name ?? s.group, kind: s.kind, subject: g?.subject || s.subject };
     }),
   );
@@ -69,6 +84,13 @@ export function TemplateReview(props: {
   const shut = closing(info.end);
 
   const conflicts = useMemo(() => findConflicts(parsed, choices, cycle?.id, d.pupils, d.reports), [parsed, choices, cycle?.id, d.pupils, d.reports]);
+  // How many reports the round comes to once this file joins it.
+  const roundSize = others.length
+    ? new Set(choices.flatMap((c, i) => [
+        ...parsed.sheets[i].rows.map((r) => findPupil(r, d.pupils)?.id ?? rowName(r)),
+        ...others.flatMap((t) => t.sheets.filter((x) => c.groupId && x.groupId === c.groupId).flatMap((x) => x.rows.map((r) => r.pupilId ?? ''))),
+      ].filter(Boolean))).size
+    : 0;
 
   // What each pupil's pronouns would be, and which of them the one choice for this file would decide.
   const people = useMemo(() => {
@@ -100,7 +122,7 @@ export function TemplateReview(props: {
     setSaving(true);
     setError('');
     try {
-      const res = await saveTemplate(parsed, props.name, props.bytes, { sheets: choices, pronouns, useFile, makeCurrent: makeCurrent || !!cycle?.current }, d.settings.voice.teacherName || info.teacher);
+      const res = await saveTemplate(parsed, props.name, props.bytes, { sheets: choices, pronouns, useFile, makeCurrent: makeCurrent || !!cycle?.current, cycleId }, d.settings.voice.teacherName || info.teacher);
       if (!d.settings.voice.teacherName.trim() && info.teacher) await saveSettings({ voice: { ...d.settings.voice, teacherName: info.teacher } });
       props.onDone(res.msg, { cycleId: res.cycleId, groupId: res.groupIds[0] ?? '' });
     } catch (e) {
@@ -116,7 +138,7 @@ export function TemplateReview(props: {
       <div className="card stack">
         <div className="spread">
           <div>
-            <h2>iSAMS report template: {info.cycleName || props.name}</h2>
+            <h2>iSAMS report template: {info.cycleName || props.name} {year && <span className="pill info">{year.label}</span>}</h2>
             <span className="muted small">
               {[info.teacher && `for ${info.teacher}`, info.downloaded && `downloaded ${stamp(info.downloaded)}`, props.name].filter(Boolean).join(' · ')}
             </span>
@@ -139,19 +161,42 @@ export function TemplateReview(props: {
           </div>
         )}
         <div className="row">
-          <span className="small">
-            {cycle ? <>Saved under the cycle <b>{cycle.name}</b>.</> : <>A new cycle, <b>{info.cycleName || props.name}</b>{info.end && <>, due {day(info.end)}</>}, will be made.</>}
-          </span>
+          <label className="small" htmlFor="tpl-cycle">Save under</label>
+          <select id="tpl-cycle" value={cycleId} onChange={(e) => setCycleId(e.target.value)}>
+            {d.cycles.map((c) => {
+              const files = othersIn(c);
+              return <option key={c.id} value={c.id}>{c.name}{files.length ? ` (with ${andList(files.map(fileLabel))})` : ''}</option>;
+            })}
+            <option value="">A new cycle: {info.cycleName || props.name}{info.end ? `, due ${day(info.end)}` : ''}</option>
+          </select>
           {!cycle?.current && (
             <label className="check small"><input type="checkbox" checked={makeCurrent} onChange={(e) => setMakeCurrent(e.target.checked)} /> Make it the current cycle</label>
           )}
         </div>
+        {others.length > 0 ? (
+          <div className="callout ok">
+            {cycle!.name} already holds the iSAMS file{others.length === 1 ? '' : 's'} for the {andList(others.map(fileLabel))}. Saved there, {year ? `the ${year.label}` : 'these pupils'} join{year ? 's' : ''} the same set, so you write {others.length === 1 ? 'both' : `all ${inWords(others.length + 1)}`} year groups as one set of {roundSize} reports, and the Export screen fills each year group’s own file for upload.
+          </div>
+        ) : round && round.id !== cycleId ? (
+          <div className="callout">
+            The file for the {andList(othersIn(round).map(fileLabel))} from the same round is saved under <b>{round.name}</b>. Choose that cycle to write them all as one set and get one file per year group back.
+          </div>
+        ) : null}
+        {before && cycleId !== before.cycleId && d.cycleMap.has(before.cycleId) && (
+          <div className="callout warn">
+            This file was saved under {d.cycleMap.get(before.cycleId)!.name} before. Its reports move with it to {cycle?.name ?? 'the new cycle'}, and {d.cycleMap.get(before.cycleId)!.name} is removed if nothing else is left in it.
+          </div>
+        )}
       </div>
 
       {parsed.sheets.map((s, i) => {
         const c = choices[i];
         const g = c.groupId ? d.groupMap.get(c.groupId) : undefined;
-        const ids = new Set(s.rows.map((r) => findPupil(r, d.pupils)?.id).filter(Boolean));
+        // Pupils another year group's file in the same cycle puts in this set stay in it.
+        const ids = new Set([
+          ...s.rows.map((r) => findPupil(r, d.pupils)?.id),
+          ...others.flatMap((t) => t.sheets.filter((x) => x.groupId === c.groupId).flatMap((x) => x.rows.map((r) => r.pupilId))),
+        ].filter(Boolean));
         const joining = g ? s.rows.filter((r) => { const p = findPupil(r, d.pupils); return !p || !g.pupilIds.includes(p.id); }).map(rowName) : [];
         const leaving = g ? g.pupilIds.filter((id) => !ids.has(id)).map((id) => d.pupilMap.get(id)).filter(Boolean).map((p) => `${p!.preferred || p!.forename} ${p!.surname}`) : [];
         const comment = s.fields.find((f) => f.role === 'comment');
@@ -193,7 +238,7 @@ export function TemplateReview(props: {
               ) : null}
             </div>
             {g && (joining.length > 0 || leaving.length > 0) && (
-              <div className="callout warn">
+              <div className={`callout ${leaving.length ? 'warn' : ''}`}>
                 The set {g.name} will match this sheet.
                 {joining.length > 0 && <> Joining: {joining.join(', ')}.</>}
                 {leaving.length > 0 && <> Leaving the set (their past reports are kept): {leaving.join(', ')}.</>}
@@ -291,8 +336,58 @@ export function TemplateReview(props: {
   );
 }
 
+/**
+ * The iSAMS files for a cycle on the export screen. Where the cycle holds one file per year group,
+ * the reports were written as one set, and each file is filled with its own pupils' reports.
+ */
+export function TemplateFiles({ cycle, templates }: { cycle: Cycle; templates: IsamsTemplate[] }) {
+  const d = useData();
+  const files = useMemo(() => cycleFiles(templates, cycle.id), [templates, cycle.id]);
+  const several = files.length > 1;
+  const plans = useMemo(() => files.map((t) => ({ t, plan: planExport(t, d.reports, d.pupilMap) })), [files, d.reports, d.pupilMap]);
+  const withCells = plans.filter((x) => x.plan.fills.some((f) => f.cells.length));
+  const [busy, setBusy] = useState(false);
+  const downloadAll = async () => {
+    setBusy(true);
+    try {
+      for (const [i, x] of withCells.entries()) {
+        // A pause between files, so the browser takes each as its own download.
+        if (i) await new Promise((r) => setTimeout(r, 600));
+        await downloadFilled(x.t, x.plan, downloadName(x.t, several));
+      }
+      d.toast(`Saved ${withCells.length} file${withCells.length === 1 ? '' : 's'}; upload each to its own report cycle in iSAMS`);
+    } catch (e) {
+      d.toast(`Could not fill the templates: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="stack">
+      {several && (
+        <div className="card stack">
+          <div className="spread">
+            <div>
+              <h2>{inWords(files.length).replace(/^./, (c) => c.toUpperCase())} iSAMS files, one per year group</h2>
+              <span className="muted small">{files.map((t) => `${fileLabel(t)} (${t.sheets.reduce((n, s) => n + s.rows.length, 0)})`).join(' · ')}</span>
+            </div>
+            <button className="btn primary" disabled={!withCells.length || busy} onClick={downloadAll}>
+              <Icon name="up" /> {withCells.length && withCells.length < files.length ? `Download the ${inWords(withCells.length)} with reports in` : `Download all ${inWords(files.length)} files`}
+            </button>
+          </div>
+          <p className="muted small">
+            You write {cycle.name} as one set; each file below takes only its own year group’s reports. Each file is named after its report cycle in iSAMS:
+            upload it to that cycle. Your browser may ask once whether to allow several downloads.
+          </p>
+        </div>
+      )}
+      {files.map((t) => <TemplateCard key={t.id} t={t} several={several} />)}
+    </div>
+  );
+}
+
 /** One template on the export screen: who is ready, who is not, and the filled file. */
-export function TemplateCard({ t }: { t: IsamsTemplate }) {
+export function TemplateCard({ t, several = false }: { t: IsamsTemplate; several?: boolean }) {
   const d = useData();
   const plan = useMemo(() => planExport(t, d.reports, d.pupilMap), [t, d.reports, d.pupilMap]);
   const total = plan.sheets.reduce((n, s) => n + s.total, 0);
@@ -300,10 +395,11 @@ export function TemplateCard({ t }: { t: IsamsTemplate }) {
   const cells = plan.fills.reduce((n, f) => n + f.cells.length, 0);
   const shut = closing(t.info.end);
   const grades = t.sheets.some((s) => s.fields.some((f) => f.role === 'grade'));
+  const name = downloadName(t, several);
   const download = async () => {
     try {
-      await downloadFilled(t, plan);
-      d.toast(`Saved ${filledName(t.fileName)}; upload it to iSAMS`);
+      await downloadFilled(t, plan, name);
+      d.toast(`Saved ${name}; upload it to iSAMS`);
     } catch (e) {
       d.toast(`Could not fill the template: ${(e as Error).message}`);
     }
@@ -312,8 +408,8 @@ export function TemplateCard({ t }: { t: IsamsTemplate }) {
     <div className="card stack">
       <div className="spread">
         <div>
-          <h2>{t.info.cycleName || t.fileName}</h2>
-          <span className="muted small">{[t.fileName, t.info.downloaded && `downloaded ${stamp(t.info.downloaded)}`].filter(Boolean).join(' · ')}</span>
+          <h2>{several ? fileLabel(t) : t.info.cycleName || t.fileName}</h2>
+          <span className="muted small">{[several && t.info.cycleName, t.fileName, t.info.downloaded && `downloaded ${stamp(t.info.downloaded)}`].filter(Boolean).join(' · ')}</span>
         </div>
         <span className="row">
           {shut.text && <span className={`pill ${shut.level}`}>{shut.text}</span>}
@@ -351,8 +447,8 @@ export function TemplateCard({ t }: { t: IsamsTemplate }) {
         <button className="btn ghost sm danger" onClick={async () => {
           if (confirm(`Forget the template file for ${t.info.cycleName || t.fileName}? Your reports stay; you would need to drop the template in again to export.`)) await db.templates.delete(t.id);
         }}><Icon name="trash" size={14} /> Forget template</button>
-        <button className="btn primary" disabled={!cells} onClick={download}>
-          <Icon name="up" /> Download filled template
+        <button className={`btn ${several ? '' : 'primary'}`} disabled={!cells} onClick={download}>
+          <Icon name="up" /> {several ? `Download ${fileLabel(t)} file` : 'Download filled template'}
         </button>
       </div>
       <p className="muted small">

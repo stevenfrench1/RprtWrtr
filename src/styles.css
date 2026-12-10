@@ -113,6 +113,8 @@ tr.click:hover td { background: #fbfaf8; }
 .pitem.on { background: #e9e6df; border-left-color: var(--accent); }
 .pitem .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pitem .nm b { font-weight: 600; }
+.rail-h { display: flex; justify-content: space-between; gap: 8px; padding: 12px 12px 4px; font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: #4a4f56; }
+.rail-h .muted { text-transform: none; letter-spacing: 0; font-weight: 400; }
 .dot { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #b9b5ac; flex: none; }
 .dot.draft { border-color: #c98a1b; background: linear-gradient(90deg, #c98a1b 50%, transparent 50%); }
 .dot.final { border-color: var(--accent); background: var(--accent); }

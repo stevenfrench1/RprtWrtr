@@ -3,7 +3,7 @@ import { db, saveSettings } from '../db';
 import { buildExport, downloadCsv, downloadXlsx } from '../lib/isams';
 import { fullName, type ExportCfg } from '../types';
 import { byName, Commit, copyText, Field, Icon, Seg, useData } from '../ui';
-import { TemplateCard } from './Template';
+import { TemplateFiles } from './Template';
 
 export function ExportPage() {
   const d = useData();
@@ -60,7 +60,7 @@ export function ExportPage() {
 
       {mode === 'isams' ? (
         <div className="stack">
-          {templates.map((t) => <TemplateCard key={t.id} t={t} />)}
+          {templates.length > 0 && <TemplateFiles cycle={cycle} templates={templates} />}
           {!templates.length && (
             <div className="empty card">
               <h2>No iSAMS template for {cycle.name}</h2>

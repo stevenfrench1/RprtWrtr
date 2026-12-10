@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { andList, cycleFiles, fileLabel } from '../lib/templates';
 import type { Sel } from '../App';
 import { loadDemo } from '../lib/demo';
 import { KIND_LABEL, KINDS, rules, ruleSummary, type Cycle } from '../types';
@@ -79,7 +80,8 @@ export function Home({ setSel }: { setSel: (s: Sel) => void }) {
                 const total = g.pupilIds.length;
                 const fin = rs.filter((r) => r.status === 'final').length;
                 const dr = rs.filter((r) => r.status === 'draft').length;
-                const tpl = d.templates.find((t) => t.cycleId === c.id && t.sheets.some((s) => s.groupId === g.id));
+                const tpls = cycleFiles(d.templates, c.id).filter((t) => t.sheets.some((s) => s.groupId === g.id));
+                const tpl = tpls[0];
                 const shut = tpl ? closing(tpl.info.end) : null;
                 return (
                   <div key={g.id} className="card stack">
@@ -89,7 +91,7 @@ export function Home({ setSel }: { setSel: (s: Sel) => void }) {
                     </div>
                     {tpl && (
                       <div className="spread">
-                        <span className="small muted">From the iSAMS template{shut?.text ? <> · <span className={shut.level ? `pill ${shut.level}` : ''}>{shut.text}</span></> : null}</span>
+                        <span className="small muted">{tpls.length > 1 ? `One file per year group: ${andList(tpls.map(fileLabel))}` : 'From the iSAMS template'}{shut?.text ? <> · <span className={shut.level ? `pill ${shut.level}` : ''}>{shut.text}</span></> : null}</span>
                         <button className="btn ghost sm" onClick={() => d.go('export')}><Icon name="up" size={13} /> iSAMS file</button>
                       </div>
                     )}
