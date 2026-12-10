@@ -1,7 +1,8 @@
 import type { Cycle, Group, Kind, Report } from '../types';
 import type { Data } from '../ui';
+import { analyse, chosen, gridText, type SheetRow } from './grades';
 import { buildPrompt, type PupilBrief } from './prompt';
-import { hasGrades, sameSubject, targetOf } from './progress';
+import { changeWords, gradeChanges, hasGrades, sameSubject, targetOf } from './progress';
 import { fingerprint, pickExemplars } from './voice';
 
 /** What identifies a line of reports over time: the pupil, the kind of report and, for subject reports, the subject. */
@@ -41,7 +42,7 @@ export function lastTargetFor(d: Data, r: Strand & Pick<Report, 'review'>, cycle
 /** The later report that reviewed this one's target, if any. */
 export const reviewOf = (d: Data, r: Report) => d.reports.find((x) => x.review?.from === r.id);
 
-/** This cycle's subject reports on the pupil, for tutor and housemaster reports. */
+/** This cycle's subject reports on the pupil, for tutor and houseparent reports. */
 export function subjectReports(d: Data, r: Pick<Report, 'pupilId' | 'cycleId'> & { id?: string }): Report[] {
   return d.reports
     .filter((x) => x.pupilId === r.pupilId && x.cycleId === r.cycleId && x.kind === 'subject' && x.id !== r.id && x.text.trim())
@@ -52,6 +53,25 @@ export function subjectReports(d: Data, r: Pick<Report, 'pupilId' | 'cycleId'> &
 export function gradesBefore(d: Data, r: Strand, cycle: Cycle) {
   const prev = earlierReports(d, r, cycle).find(hasGrades);
   return prev ? { grades: prev.grades, cycle: cycleName(d, prev) } : undefined;
+}
+
+/** The pupil's grades in every subject this cycle: colleagues' subject entries that carry grades, as pasted from iSAMS. */
+export function sheetFor(d: Pick<Data, 'reports'>, pupilId: string, cycleId: string): SheetRow[] {
+  return sheetReports(d, pupilId, cycleId).map((x) => ({ subject: x.subject || 'Subject', set: '', author: x.author, date: '', grades: x.grades }));
+}
+
+const sheetReports = (d: Pick<Data, 'reports'>, pupilId: string, cycleId: string) =>
+  d.reports
+    .filter((x) => x.pupilId === pupilId && x.cycleId === cycleId && x.kind === 'subject' && !x.mine && Object.values(x.grades).some((v) => v.trim()))
+    .sort((a, b) => a.subject.localeCompare(b.subject));
+
+/** For the grade grid: each subject whose grades moved since its last report, as "Mathematics: Attainment 2, up from 3". */
+function movedSince(d: Data, r: Report, cycle: Cycle): string[] {
+  return sheetReports(d, r.pupilId, r.cycleId).flatMap((x) => {
+    const before = gradesBefore(d, x, cycle);
+    const moved = before ? gradeChanges(x.grades, before.grades, d.settings.gradeScales).filter((c) => c.dir !== 'same') : [];
+    return moved.length ? [`${x.subject || 'Subject'}: ${moved.map(changeWords).join(', ')}`] : [];
+  });
 }
 
 export function notesFor(d: Data, r: { pupilId: string; kind: Kind }, cycle: Cycle) {
@@ -65,7 +85,12 @@ export function notesFor(d: Data, r: { pupilId: string; kind: Kind }, cycle: Cyc
 export function makeBrief(d: Data, r: Report, cycle: Cycle, withCurrent = false): PupilBrief {
   const last = lastTargetFor(d, r, cycle);
   const before = gradesBefore(d, r, cycle);
+  const sheet = r.kind === 'subject' ? [] : sheetFor(d, r.pupilId, r.cycleId);
+  const a = sheet.length ? analyse(sheet) : null;
   return {
+    grid: a ? { keys: a.keys, text: gridText(sheet, a.keys) } : undefined,
+    headlines: a ? chosen(a, r.focus).map((h) => `${h.tone === 'strength' ? 'Strength' : 'Needs support'}: ${h.text}`) : [],
+    moved: a ? movedSince(d, r, cycle) : [],
     pupil: d.pupilMap.get(r.pupilId)!,
     grades: r.grades,
     before: before?.grades,

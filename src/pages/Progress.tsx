@@ -230,7 +230,7 @@ function SubjectProgress({ d, cycle, group, pupils, open }: Props) {
       <Tally items={tally} />
       {!past.length && (
         <div className="callout" style={{ marginBottom: 14 }}>
-          No earlier {group.subject || KIND_LABEL[group.kind].toLowerCase()} reports are on record for this set before {short(cycle)}. Import last cycle's reports from iSAMS, or drop in the Word or PDF files, and they appear here as columns.
+          No earlier {group.subject || KIND_LABEL[group.kind]} reports are on record for this set before {short(cycle)}. Import last cycle's reports from iSAMS, or drop in the Word or PDF files, and they appear here as columns.
         </div>
       )}
       <div className="tablewrap">

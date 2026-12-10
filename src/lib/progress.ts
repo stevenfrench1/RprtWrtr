@@ -133,6 +133,10 @@ export function gradeChanges(
   return out;
 }
 
+/** One change, worded for the drafting prompt: "Attainment 2, up from 3". */
+export const changeWords = (c: GradeChange) =>
+  `${c.key} ${c.now}, ${c.dir === 'up' ? 'up from' : c.dir === 'down' ? 'down from' : c.dir === 'same' ? 'unchanged from' : 'was'} ${c.before}`;
+
 /** Grades with the change since last time, worded for the drafting prompt. */
 export function describeGrades(now: Record<string, string>, before: Record<string, string> = {}, scales?: Record<string, GradeScale>): string {
   const changes = new Map(gradeChanges(now, before, scales).map((c) => [c.key, c]));
