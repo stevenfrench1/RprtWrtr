@@ -16,7 +16,7 @@ export function previousReports(d: Data, r: Report, cycle: Cycle): Report[] {
     .sort((a, b) => (d.cycleMap.get(b.cycleId)?.date ?? '').localeCompare(d.cycleMap.get(a.cycleId)?.date ?? ''));
 }
 
-/** This cycle's subject reports on the pupil, for tutor and housemaster reports. */
+/** This cycle's subject reports on the pupil, for tutor and houseparent reports. */
 export function subjectReports(d: Data, r: Report): Report[] {
   return d.reports
     .filter((x) => x.pupilId === r.pupilId && x.cycleId === r.cycleId && x.kind === 'subject' && x.id !== r.id && x.text.trim())
