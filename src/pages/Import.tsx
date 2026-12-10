@@ -7,7 +7,7 @@ import { looksLikeGradeSheet } from '../lib/grades';
 import { looksLikeNotes, tableSheet } from '../lib/segment';
 import { tabbedLines } from '../lib/learn';
 import { imageFromClipboard, readImage, type ReadRow } from '../lib/ocr';
-import { KIND_LABEL, type Kind } from '../types';
+import { cycleLabel, KIND_LABEL, type Kind } from '../types';
 import { Field, Icon, Seg, useData } from '../ui';
 import { readTemplate, type ParsedTemplate } from '../lib/xlsxTemplate';
 import { DocumentReview } from './Document';
@@ -350,7 +350,7 @@ export function ImportPage() {
                   <Field label="Report cycle">
                     <select value={cycleChoice} onChange={(e) => setCycleChoice(e.target.value)}>
                       {has('cycle') && <option value="@column">Use the cycle column in the file</option>}
-                      {d.cycles.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                      {d.cycles.map((c) => <option key={c.id} value={c.id}>{cycleLabel(c)}</option>)}
                       <option value="@new">A new cycle…</option>
                     </select>
                   </Field>

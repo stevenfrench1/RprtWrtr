@@ -13,7 +13,7 @@ import { PupilsPage } from './pages/Pupils';
 import { SettingsPage } from './pages/Settings';
 import { VoicePage } from './pages/Voice';
 import { Write } from './pages/Write';
-import { fullName, type Kind } from './types';
+import { currentCycle, fullName, type Kind } from './types';
 import { byName, DataCtx, Dialog, Field, Icon, type Data } from './ui';
 
 const NAV: [string, string, string][] = [
@@ -166,7 +166,8 @@ export function App() {
       pupilMap: new Map(pupils.map((p) => [p.id, p])),
       groupMap: new Map(groups.map((g) => [g.id, g])),
       cycleMap: new Map(cycles.map((c) => [c.id, c])),
-      current: sorted.find((c) => c.current) ?? sorted[0],
+      // A closed cycle is archived, never the one being written: once the last closes there is none until the next starts.
+      current: currentCycle(sorted),
       go,
       toast: setToast,
       quickNote: (id) => setNoteFor(id ?? ''),

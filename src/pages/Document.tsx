@@ -6,7 +6,7 @@ import type { Line } from '../lib/docs';
 import { saveSamples } from '../lib/learn';
 import { fromFileName, readNotes } from '../lib/samples';
 import { looksLikeNotes, segment } from '../lib/segment';
-import { KIND_LABEL, type Kind, type Pupil } from '../types';
+import { cycleLabel, KIND_LABEL, type Kind, type Pupil } from '../types';
 import { byName, Field, useData } from '../ui';
 
 interface Item {
@@ -191,7 +191,7 @@ export function DocumentReview(props: { name: string; lines: Line[]; onDone: (ms
             </Field>
             <Field label={notes ? 'Written for the cycle' : 'Report cycle'}>
               <select value={cycleChoice} onChange={(e) => { setCycleChoice(e.target.value); setCyclePicked(true); }}>
-                {d.cycles.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                {d.cycles.map((c) => <option key={c.id} value={c.id}>{cycleLabel(c)}</option>)}
                 <option value="@new">A new cycle…</option>
               </select>
             </Field>

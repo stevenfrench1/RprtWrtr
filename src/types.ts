@@ -111,7 +111,35 @@ export interface Cycle {
   limits: Record<Kind, Limit>;
   /** The report cycle's ID in iSAMS, when the cycle came from an iSAMS template. */
   isamsId?: string;
+  /**
+   * When the cycle was closed and archived (an ISO time). A closed cycle is never the current one: its reports
+   * are kept as they stood, read-only, as the history later cycles draw on.
+   */
+  closed?: string;
 }
+
+/**
+ * The day a cycle's reports were finished: its due date, or the day it was closed if that came first. Notes
+ * written after it count towards the next cycle, even when a cycle is closed before the date it was due.
+ */
+export const cycleEnd = (c: Pick<Cycle, 'date' | 'closed'>) => {
+  const shut = c.closed?.slice(0, 10) ?? '';
+  return shut && shut < c.date ? shut : c.date;
+};
+
+/**
+ * The cycle being written: the open cycle marked current, else the newest open cycle if it is later than the last
+ * closed one. A cycle of past reports from before that is never picked up once it closes; with none left, there is
+ * no current cycle until the next is started.
+ */
+export function currentCycle(cycles: Cycle[]): Cycle | undefined {
+  const shut = cycles.reduce((m, c) => (c.closed && cycleEnd(c) > m ? cycleEnd(c) : m), '');
+  const open = cycles.filter((c) => !c.closed).sort((a, b) => b.date.localeCompare(a.date));
+  return open.find((c) => c.current) ?? open.find((c) => !shut || c.date > shut);
+}
+
+/** A cycle's name in a list, marked when it is closed. */
+export const cycleLabel = (c: Pick<Cycle, 'name' | 'closed'>) => (c.closed ? `${c.name} (closed)` : c.name);
 
 export type Status = 'todo' | 'draft' | 'final';
 

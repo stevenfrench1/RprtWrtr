@@ -5,7 +5,7 @@ import { loadDemo, removeDemo } from '../lib/demo';
 import { numberHeadings } from '../lib/progress';
 import { DEFAULT_LIMITS, rules, sameRules, type Cycle, type LimitTemplate } from '../types';
 import { Commit, Field, Icon, useData } from '../ui';
-import { applyPatch, CycleDialog, RuleLines, RuleTable } from './Cycle';
+import { applyPatch, closedOn, CloseCycleDialog, confirmReopen, CycleDialog, RuleLines, RuleTable } from './Cycle';
 import { ScaleControl } from './Progress';
 
 export function SettingsPage() {
@@ -17,6 +17,7 @@ export function SettingsPage() {
   useEffect(() => { if (d.restoreFile) setFile(d.restoreFile); }, [d.restoreFile]);
   const [msg, setMsg] = useState('');
   const [dialog, setDialog] = useState<{ cycle?: Cycle } | null>(null);
+  const [shutting, setShutting] = useState<Cycle | null>(null);
   const [openTpl, setOpenTpl] = useState('');
   const templates = d.settings.templates;
   const saveTemplates = (t: LimitTemplate[]) => saveSettings({ templates: t });
@@ -37,7 +38,7 @@ export function SettingsPage() {
           <h2>Report cycles</h2>
           <button className="btn sm" onClick={() => setDialog({})}><Icon name="plus" size={13} /> Start a cycle</button>
         </div>
-        <p className="muted small">Each cycle says which of your English Teacher, Tutor and Houseparent reports are written, how long each should be (minimum, maximum and the hard maximum iSAMS accepts) and what each must contain. Start a cycle from a template and adjust it; changing a cycle never alters the template. The current cycle is the one you are writing; earlier ones are kept for reference.</p>
+        <p className="muted small">Each cycle says which of your English Teacher, Tutor and Houseparent reports are written, how long each should be (minimum, maximum and the hard maximum iSAMS accepts) and what each must contain. Start a cycle from a template and adjust it; changing a cycle never alters the template. The current cycle is the one you are writing. When its reports are done, close it: a closed cycle is archived, its reports kept read-only as the history later cycles draw on, and it can be reopened if something needs changing.</p>
         {d.cycles.map((c) => {
           const tpl = templates.find((t) => sameRules(t.limits, c.limits));
           return (
@@ -46,20 +47,24 @@ export function SettingsPage() {
                 <span className="row" style={{ gap: 8 }}>
                   <b style={{ fontWeight: 600 }}>{c.name}</b>
                   <span className="muted small">due {new Date(c.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
-                  {c.current && <span className="pill ok">Current</span>}
+                  {c.current && !c.closed && <span className="pill ok">Current</span>}
+                  {c.closed && <span className="pill" title={closedOn(c)}><Icon name="lock" size={11} /> Closed {new Date(c.closed).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</span>}
                   <span className="muted small">{tpl ? `· template: ${tpl.name}` : '· custom settings'}</span>
                 </span>
                 <RuleLines limits={c.limits} />
               </div>
               <span className="row" style={{ flexWrap: 'nowrap' }}>
-                <button className="btn sm" onClick={() => setDialog({ cycle: c })}>Edit</button>
+                {!c.closed && <button className="btn sm" onClick={() => setDialog({ cycle: c })}>Edit</button>}
                 {!tpl && (
                   <button className="btn sm" title="Keep these settings as a reusable template"
                     onClick={() => { const name = prompt('Name for this template', c.name); if (name?.trim()) saveTemplates([...templates, { id: uid(), name: name.trim(), limits: structuredClone(c.limits) }]); }}>
                     Save as template
                   </button>
                 )}
-                {!c.current && <button className="btn sm" onClick={() => setCurrentCycle(c.id)}>Make current</button>}
+                {!c.current && !c.closed && <button className="btn sm" onClick={() => setCurrentCycle(c.id)}>Make current</button>}
+                {c.closed
+                  ? <button className="btn sm" onClick={() => confirmReopen(c, d.cycles, d.toast)}>Reopen</button>
+                  : <button className="btn sm" title="Archive this cycle once its reports are done" onClick={() => setShutting(c)}><Icon name="lock" size={13} /> Close</button>}
                 <button className="btn ghost sm danger" aria-label="Delete cycle"
                   onClick={async () => {
                     const n = d.reports.filter((r) => r.cycleId === c.id).length;
@@ -179,6 +184,7 @@ export function SettingsPage() {
         <p className="muted small">At the end of a pupil's time with you, delete them under Pupils and sets; records should not be kept longer than the school's retention policy allows.</p>
       </div>
       {dialog && <CycleDialog cycle={dialog.cycle} onClose={() => setDialog(null)} />}
+      {shutting && <CloseCycleDialog cycle={shutting} onClose={() => setShutting(null)} />}
     </div>
   );
 }

@@ -3,7 +3,7 @@ import type { Sel } from '../App';
 import { saveSettings } from '../db';
 import { earlierReports, lastTargetFor } from '../lib/brief';
 import { compareGrade, hasGrades, numberHeadings, sameSubject, scaleFor, subjectKey, targetOf, type Dir } from '../lib/progress';
-import { KIND_LABEL, VERDICT_LABEL, type Cycle, type GradeScale, type Group, type Pupil, type Report, type Verdict } from '../types';
+import { cycleLabel, KIND_LABEL, VERDICT_LABEL, type Cycle, type GradeScale, type Group, type Pupil, type Report, type Verdict } from '../types';
 import { byName, Change, Seg, useData, VerdictPill, type Data } from '../ui';
 
 const short = (c: Cycle) => c.name.replace(/\s*\(demo\)/, '');
@@ -44,7 +44,8 @@ const lastValue = (earlier: Report[], key: string) => {
 
 export function ProgressPage({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   const d = useData();
-  const cycle = d.cycleMap.get(sel.cycleId) ?? d.current;
+  // With every cycle closed, the last one is shown until the next starts.
+  const cycle = d.cycleMap.get(sel.cycleId) ?? d.current ?? d.cycles[0];
   const group = d.groupMap.get(sel.groupId) ?? d.groups[0];
 
   if (!cycle || !group)
@@ -84,7 +85,7 @@ export function ProgressPage({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => vo
               })}
             </select>
             <select aria-label="Cycle" value={cycle.id} onChange={(e) => setSel({ ...sel, groupId: group.id, cycleId: e.target.value })}>
-              {d.cycles.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              {d.cycles.map((c) => <option key={c.id} value={c.id}>{cycleLabel(c)}</option>)}
             </select>
           </div>
         </div>

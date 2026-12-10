@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { db, today, uid } from '../db';
 import { loadDemo } from '../lib/demo';
+import { lastClosed, nextTerm } from '../lib/close';
 import { looksPast, planSets, splitValues, termName, type SplitBy } from '../lib/setup';
-import { KIND_LABEL, KINDS, type Cycle, type Kind } from '../types';
+import { cycleEnd, KIND_LABEL, KINDS, type Cycle, type Kind } from '../types';
 import { Field, Icon, useData } from '../ui';
 import { CycleDialog } from './Cycle';
 
@@ -31,7 +32,9 @@ export function SetUp(props: { cycle?: Cycle; picked: boolean; onUseCycle: (id: 
   const [subject, setSubject] = useState('');
   const [busy, setBusy] = useState(false);
   const [starting, setStarting] = useState(false);
-  const dialog = starting && <CycleDialog name={termName(now)} onClose={() => setStarting(false)} />;
+  // After a cycle is closed, the next one is for the term after it.
+  const archived = !cycle ? lastClosed(d.cycles) : undefined;
+  const dialog = starting && <CycleDialog {...(archived ? nextTerm(cycleEnd(archived)) : { name: termName(now) })} onClose={() => setStarting(false)} />;
 
   if (!d.pupils.length)
     return (
@@ -52,7 +55,7 @@ export function SetUp(props: { cycle?: Cycle; picked: boolean; onUseCycle: (id: 
   const plan = needSets ? planSets(loose, by, setName) : [];
   const missing = [
     needSets && 'none of them is in a set yet',
-    !cycle && 'there is no report cycle yet',
+    !cycle && (archived ? `the last cycle, ${archived.name}, is closed and archived` : 'there is no report cycle yet'),
     past && `the only cycle, ${past.name}, holds the past reports you imported`,
   ].filter(Boolean).join(', and ');
   const inSets = d.groups.length ? `, in ${plural(d.groups.length, 'set')} (${d.groups.map((g) => g.name).join(', ')})` : '';
@@ -124,6 +127,8 @@ export function SetUp(props: { cycle?: Cycle; picked: boolean; onUseCycle: (id: 
               <p className="muted small">
                 {past
                   ? `${past.name} holds the past reports you imported, so new reports belong in a cycle of their own; the past ones stay beside each new report for reference.`
+                  : archived
+                    ? `Its reports stay beside each new one for reference. Choose which English Teacher, Tutor and Houseparent reports you are writing this time and how long each should be; "The same as ${archived.name}" starts from its settings.`
                   : 'A cycle is one round of reports. Choose which English Teacher, Tutor and Houseparent reports you are writing and how long each should be, starting from a template.'}
               </p>
               <div className="row">

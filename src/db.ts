@@ -85,6 +85,23 @@ export async function setCurrentCycle(id: string) {
   });
 }
 
+/**
+ * Close a cycle and archive it: it stops being current, and its reports, grades and iSAMS files are kept
+ * exactly as they are, read-only, as the history the next cycle's drafts, targets and progress draw on.
+ */
+export async function closeCycle(id: string) {
+  await db.cycles.update(id, { closed: new Date().toISOString(), current: false });
+}
+
+/** Open a closed cycle again for changes. It becomes the current cycle if no other open cycle is. */
+export async function reopenCycle(id: string) {
+  await db.transaction('rw', db.cycles, async () => {
+    const all = await db.cycles.toArray();
+    const current = all.some((c) => c.id !== id && c.current && !c.closed);
+    await db.cycles.bulkPut(all.map(({ closed, ...c }) => (c.id === id ? { ...c, current: !current } : { ...c, ...(closed ? { closed } : {}) })));
+  });
+}
+
 export function blankReport(cycleId: string, pupilId: string, group: Group, author: string, grades: string[] = []): Report {
   return {
     id: uid(),

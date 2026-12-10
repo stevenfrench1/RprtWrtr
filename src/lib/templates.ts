@@ -229,6 +229,9 @@ export async function saveTemplate(parsed: ParsedTemplate, fileName: string, byt
     const cycles = await db.cycles.toArray();
     let cycle = ch.cycleId === undefined ? matchCycle(info, cycles, stored) : ch.cycleId ? cycles.find((c) => c.id === ch.cycleId) : undefined;
     if (ch.cycleId && !cycle) throw new Error('the cycle chosen for it no longer exists');
+    // A closed cycle is archived: nothing goes into it, and nothing is moved out of it, until it is reopened.
+    const sealed = cycle?.closed ? cycle : cycles.find((c) => c.id === before?.cycleId && c.closed);
+    if (sealed) throw new Error(`${sealed.name} is closed and archived. Reopen it under Settings first`);
     const fresh = !cycle;
     if (!cycle) cycle = newCycle(info.cycleName || fileName, info.end || undefined, false, DEFAULT_LIMITS);
     // Other year groups' files already in this cycle: one round, written together, sent back file by file.

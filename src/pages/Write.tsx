@@ -7,9 +7,9 @@ import { gradeChanges, targetOf } from '../lib/progress';
 import { looksPast } from '../lib/setup';
 import { fileParts, fieldsFor } from '../lib/templates';
 import { learnLesson, personalise, phraseBank } from '../lib/voice';
-import { fullName, gradeList, KIND_LABEL, KINDS, knownAs, rules, ruleSummary, VERDICT_LABEL, type Cycle, type Group, type Kind, type Pupil, type Report, type Rule, type Verdict } from '../types';
+import { cycleEnd, cycleLabel, fullName, gradeList, KIND_LABEL, KINDS, knownAs, rules, ruleSummary, VERDICT_LABEL, type Cycle, type Group, type Kind, type Pupil, type Report, type Rule, type Verdict } from '../types';
 import { byName, Change, Commit, copyText, Icon, Seg, useData } from '../ui';
-import { CycleDialog } from './Cycle';
+import { closedOn, confirmReopen, CycleDialog } from './Cycle';
 import { FollowedUp, WithTarget } from './History';
 import { DraftDialog } from './Draft';
 import { AcademicPicture, GradePaste } from './Grades';
@@ -33,6 +33,8 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   // Worked out first, so no blank reports are made in that cycle while the set-up screen is showing.
   const pastOnly = !!cycle && !sel.cycleId && looksPast(cycle, d.reports, today());
   const live = !!cycle && !!group && setup.on && !pastOnly;
+  // A closed cycle is archived: its reports can be read and copied, not changed.
+  const closed = !!cycle?.closed;
   const [filter, setFilter] = useState<'all' | 'open'>('all');
   const [yearPick, setYearPick] = useState('');
   const [tab, setTab] = useState<Tab>('checks');
@@ -42,8 +44,8 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   const [rev, setRev] = useState(0);
 
   useEffect(() => {
-    if (live) ensureReports(cycle.id, group, d.settings.voice.teacherName, gradeList(setup));
-  }, [cycle?.id, group?.id, group?.pupilIds.length, live, setup.grades]); // eslint-disable-line
+    if (live && !closed) ensureReports(cycle.id, group, d.settings.voice.teacherName, gradeList(setup));
+  }, [cycle?.id, group?.id, group?.pupilIds.length, live, closed, setup.grades]); // eslint-disable-line
 
   // A set whose pupils come from one iSAMS file per year group is listed year group by year group.
   const parts = useMemo(() => (live ? fileParts(d.templates, cycle.id, group.id) : []), [d.templates, cycle?.id, group?.id, live]); // eslint-disable-line
@@ -90,7 +92,7 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   const done = rows.filter((x) => x.r.status === 'final').length;
   const drafted = rows.filter((x) => x.r.status === 'draft').length;
   // Drafts in view that pass their checks can be marked final in one go, as when a filled iSAMS file was dropped in.
-  const bulk = finalisable(inYear, issues);
+  const bulk = closed ? { ready: [], held: [] } : finalisable(inYear, issues);
   const markAllFinal = async () => {
     const n = bulk.ready.length;
     const kept = bulk.held.length ? ` ${bulk.held.length} with red checks will stay in draft.` : '';
@@ -118,7 +120,7 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
     <div className="write">
       <div className="wbar">
         <select aria-label="Cycle" value={cycle.id} onChange={(e) => setSel({ ...sel, groupId: group?.id ?? '', cycleId: e.target.value, kind })}>
-          {d.cycles.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          {d.cycles.map((c) => <option key={c.id} value={c.id}>{cycleLabel(c)}</option>)}
         </select>
         <Seg value={kind} onChange={pickKind} options={KINDS.map((k) => [k, R[k].on ? KIND_LABEL[k] : `${KIND_LABEL[k]} (off)`])} />
         {sets.length > 0 && (
@@ -134,17 +136,26 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
             </div>
           </>
         )}
+        {closed && (
+          <>
+            <span className="pill" title={`${closedOn(cycle)}. Its reports are kept as they stand, as history for later cycles.`}><Icon name="lock" size={11} /> Archived</span>
+            <button className="btn sm" onClick={() => confirmReopen(cycle, d.cycles, d.toast)}>Reopen</button>
+          </>
+        )}
         <div className="grow" />
         {d.templates.some((t) => t.cycleId === cycle.id && t.sheets.some((s) => s.groupId === group.id)) && (
           <button className="btn" onClick={() => d.go('export')} title="Fill in the iSAMS template with the reports marked final">
             <Icon name="up" /> iSAMS file
           </button>
         )}
-        <button className="btn ghost sm" onClick={() => setEditing('edit')} aria-label="Cycle settings"
-          title={`${KIND_LABEL[kind]} reports in ${cycle.name}: ${ruleSummary(setup)}. Click to change the cycle's settings.`}>
-          <Icon name="cog" size={15} />
-        </button>
-        <button className="btn primary" onClick={() => setDrafting('set')} disabled={!inYear.length}>
+        {!closed && (
+          <button className="btn ghost sm" onClick={() => setEditing('edit')} aria-label="Cycle settings"
+            title={`${KIND_LABEL[kind]} reports in ${cycle.name}: ${ruleSummary(setup)}. Click to change the cycle's settings.`}>
+            <Icon name="cog" size={15} />
+          </button>
+        )}
+        <button className="btn primary" onClick={() => setDrafting('set')} disabled={!inYear.length || closed}
+          title={closed ? `${cycle.name} is closed; reopen it to draft` : undefined}>
           <Icon name="spark" /> {year ? `Draft the ${year}` : 'Draft the set'}
         </button>
       </div>
@@ -154,11 +165,11 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
           {!setup.on ? (
             <div className="empty card">
               <h2>{KIND_LABEL[kind]} reports are not part of {cycle.name}</h2>
-              <p>The cycle's settings leave them out. Include them to write them this time.</p>
-              <div className="row" style={{ justifyContent: 'center', marginTop: 14 }}>
+              <p>The cycle's settings leave them out.{closed ? '' : ' Include them to write them this time.'}</p>
+              {!closed && <div className="row" style={{ justifyContent: 'center', marginTop: 14 }}>
                 <button className="btn primary" onClick={() => db.cycles.update(cycle.id, { limits: { ...R, [kind]: { ...setup, on: true } } })}>Include {KIND_LABEL[kind]} reports</button>
                 <button className="btn" onClick={() => setEditing('edit')}>Cycle settings</button>
-              </div>
+              </div>}
             </div>
           ) : (
             <div className="empty card">
@@ -235,7 +246,7 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
                   {(tab === 'checks' || (tab === 'subjects' && !hasSubjects)) && <Checks issues={issues.get(active.r.id) ?? []} report={active.r} />}
                   {tab === 'then' && <ThenNow report={active.r} pupil={active.p} cycle={cycle} />}
                   {tab === 'subjects' && hasSubjects && <Subjects report={active.r} cycle={cycle} />}
-                  {tab === 'phrases' && <Phrases report={active.r} pupil={active.p} onInsert={() => setRev(rev + 1)} />}
+                  {tab === 'phrases' && <Phrases report={active.r} pupil={active.p} onInsert={() => setRev(rev + 1)} locked={closed} />}
                 </div>
               </>
             )}
@@ -264,7 +275,9 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
   const timer = useRef<number>(undefined);
   const latest = useRef(text);
   const m = measure(text.trim(), setup);
-  const notes = notesFor(d, r, cycle);
+  // In a closed cycle the report is archived: shown as it stands, with nothing to change, beside the notes it was written from.
+  const locked = !!cycle.closed;
+  const notes = notesFor(d, r, cycle).filter((n) => !locked || n.date <= cycleEnd(cycle));
 
   const saved = useRef(r.text);
   const written = useRef(new Set<string>());
@@ -307,6 +320,7 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
     timer.current = window.setTimeout(flush, 350);
   };
   const finalise = async () => {
+    if (locked) return;
     clearTimeout(timer.current);
     saved.current = latest.current;
     written.current.add(latest.current);
@@ -348,6 +362,12 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
           </span>
         </div>
 
+        {locked && (
+          <div className="callout" style={{ marginTop: 14 }}>
+            {closedOn(cycle)}. This report is kept as it stands, as history for later cycles; reopen the cycle to change it.
+          </div>
+        )}
+        <fieldset className="lock" disabled={locked}>
         <div className="chips" style={{ marginTop: 14 }}>
           {gradeKeys.map((k) => {
             const v = r.grades[k] ?? '';
@@ -407,32 +427,37 @@ function Desk(props: { cycle: Cycle; group: Group; setup: Rule; report: Report; 
             </div>
           </div>
         )}
+        </fieldset>
 
         <div className="guide small spread">
           <span>
             <b>This cycle:</b> {ruleSummary(setup)}{setup.target === 'required' ? ', target required' : setup.target === 'off' ? ', no target needed' : ''}{setup.paragraphs ? ', paragraphs allowed' : ''}
             {setup.guidance.trim() && <span className="muted"> · {setup.guidance.trim()}</span>}
           </span>
-          <button className="btn ghost sm" onClick={props.onSettings}>Change</button>
+          {!locked && <button className="btn ghost sm" onClick={props.onSettings}>Change</button>}
         </div>
         <div className="paper">
-          <textarea ref={ta} value={text} lang="en-GB" spellCheck autoFocus onChange={(e) => change(e.target.value)} onBlur={flush}
+          <textarea ref={ta} value={text} lang="en-GB" spellCheck={!locked} autoFocus={!locked} readOnly={locked} onChange={(e) => change(e.target.value)} onBlur={flush}
             placeholder={`Write ${knownAs(p)}'s report here, or use Draft the set for a first version in your voice.`} />
           <footer>
             <LengthMeter m={m} setup={setup} />
             <div className="grow" />
-            <button className="btn ghost sm" onClick={props.onRedraft} title="Build a prompt to redraft this one report"><Icon name="spark" size={14} /> Redraft</button>
-            <button className="btn ghost sm" disabled={!text.trim()} onClick={async () => { await copyText(text.trim()); db.reports.update(r.id, { copied: true }); d.toast('Report copied'); }}>
+            {!locked && <button className="btn ghost sm" onClick={props.onRedraft} title="Build a prompt to redraft this one report"><Icon name="spark" size={14} /> Redraft</button>}
+            <button className="btn ghost sm" disabled={!text.trim()} onClick={async () => { await copyText(text.trim()); if (!locked) db.reports.update(r.id, { copied: true }); d.toast('Report copied'); }}>
               <Icon name="copy" size={14} /> Copy
             </button>
-            <button className={`btn sm ${r.status === 'final' ? '' : 'primary'}`} disabled={!text.trim() || (r.status !== 'final' && blocking > 0)}
-              title={blocking && r.status !== 'final' ? 'Resolve the red checks first' : ''} onClick={finalise}>
-              {r.status === 'final' ? 'Reopen' : <>Mark final <kbd>⌘↵</kbd></>}
-            </button>
+            {locked ? (
+              <span className="pill"><Icon name="lock" size={11} /> Archived</span>
+            ) : (
+              <button className={`btn sm ${r.status === 'final' ? '' : 'primary'}`} disabled={!text.trim() || (r.status !== 'final' && blocking > 0)}
+                title={blocking && r.status !== 'final' ? 'Resolve the red checks first' : ''} onClick={finalise}>
+                {r.status === 'final' ? 'Reopen' : <>Mark final <kbd>⌘↵</kbd></>}
+              </button>
+            )}
           </footer>
         </div>
         <p className="muted small" style={{ marginTop: 10 }}>
-          <kbd>Alt</kbd> <kbd>↓</kbd> next pupil · <kbd>Alt</kbd> <kbd>↑</kbd> previous · saved automatically
+          <kbd>Alt</kbd> <kbd>↓</kbd> next pupil · <kbd>Alt</kbd> <kbd>↑</kbd> previous{locked ? ' · archived, read-only' : ' · saved automatically'}
         </p>
       </div>
     </div>
@@ -614,7 +639,7 @@ function Subjects({ report, cycle }: { report: Report; cycle: Cycle }) {
   );
 }
 
-function Phrases({ report, pupil, onInsert }: { report: Report; pupil: Pupil; onInsert: () => void }) {
+function Phrases({ report, pupil, onInsert, locked = false }: { report: Report; pupil: Pupil; onInsert: () => void; locked?: boolean }) {
   const d = useData();
   const [q, setQ] = useState('');
   const bank = useMemo(() => phraseBank(myWriting(d, new Set([report.id]))), [d.reports, d.samples, d.pupilMap, report.id]); // eslint-disable-line
@@ -625,7 +650,7 @@ function Phrases({ report, pupil, onInsert }: { report: Report; pupil: Pupil; on
       <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search sentences you have written before" />
       {!bank.length && <p className="muted">Your phrase bank fills itself from reports you have written, including old ones dropped into My voice.</p>}
       {hits.map((p) => (
-        <button key={p.text} className="phrase" title="Add to the end of this report"
+        <button key={p.text} className="phrase" title={locked ? 'This report is archived with its cycle' : 'Add to the end of this report'} disabled={locked}
           onClick={async () => {
             const cur = (await db.reports.get(report.id))?.text ?? '';
             await db.reports.update(report.id, { text: `${cur.trimEnd()} ${personalise(p.text, pupil)}`.trim(), status: report.status === 'todo' ? 'draft' : report.status, updatedAt: Date.now() });
@@ -634,7 +659,7 @@ function Phrases({ report, pupil, onInsert }: { report: Report; pupil: Pupil; on
           {personalise(p.text, pupil)}
         </button>
       ))}
-      {bank.length > 0 && <p className="muted small">Click a sentence to add it to the report. Reused sentences are flagged if they repeat across this set.</p>}
+      {bank.length > 0 && !locked && <p className="muted small">Click a sentence to add it to the report. Reused sentences are flagged if they repeat across this set.</p>}
     </>
   );
 }

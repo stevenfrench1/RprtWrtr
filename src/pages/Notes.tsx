@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { db } from '../db';
+import { lastClosed, termNotes } from '../lib/close';
 import { fullName } from '../types';
 import { byName, Commit, Icon, useData } from '../ui';
 
@@ -8,13 +9,17 @@ export function NotesPage() {
   const [q, setQ] = useState('');
   const [groupId, setGroupId] = useState('');
   const group = d.groupMap.get(groupId);
+  // Once a cycle is closed, its notes are archived with it; this term's are shown unless all are asked for.
+  const closed = lastClosed(d.cycles);
+  const [all, setAll] = useState(false);
+  const pool = closed && !all ? termNotes(d.notes, d.cycles) : d.notes;
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const notes = d.notes
+  const notes = pool
     .filter((n) => d.pupilMap.has(n.pupilId) && (!group || group.pupilIds.includes(n.pupilId)))
     .filter((n) => words.every((w) => `${n.text} ${fullName(d.pupilMap.get(n.pupilId)!)}`.toLowerCase().includes(w)))
     .sort((a, b) => b.date.localeCompare(a.date));
   const scope = (group ? d.pupils.filter((p) => group.pupilIds.includes(p.id)) : d.pupils).slice().sort(byName);
-  const without = scope.filter((p) => !d.notes.some((n) => n.pupilId === p.id));
+  const without = scope.filter((p) => !pool.some((n) => n.pupilId === p.id));
 
   return (
     <div className="page">
@@ -31,10 +36,16 @@ export function NotesPage() {
           <option value="">All sets</option>
           {d.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
         </select>
+        {closed && (
+          <select aria-label="Which notes" value={all ? 'all' : 'term'} onChange={(e) => setAll(e.target.value === 'all')}>
+            <option value="term">Since {closed.name} closed</option>
+            <option value="all">All notes, including archived</option>
+          </select>
+        )}
       </div>
       {without.length > 0 && scope.length > 0 && (
         <div className="callout warn" style={{ marginBottom: 14 }}>
-          <b>{without.length} pupil{without.length === 1 ? ' has' : 's have'} no notes yet:</b>{' '}
+          <b>{without.length} pupil{without.length === 1 ? ' has' : 's have'} no notes {closed && !all ? 'this term' : 'yet'}:</b>{' '}
           {without.slice(0, 14).map((p, i) => (
             <span key={p.id}>{i > 0 && ', '}<a href="#" onClick={(e) => { e.preventDefault(); d.quickNote(p.id); }}>{fullName(p)}</a></span>
           ))}
@@ -59,7 +70,7 @@ export function NotesPage() {
           </table>
         </div>
       ) : (
-        <div className="empty card"><h2>No notes{q || group ? ' match' : ' yet'}</h2><p>Press <kbd>N</kbd> on any screen, type a name and a sentence, and it is filed.</p></div>
+        <div className="empty card"><h2>No notes{q || group ? ' match' : closed && !all && d.notes.length ? ' this term yet' : ' yet'}</h2><p>Press <kbd>N</kbd> on any screen, type a name and a sentence, and it is filed.</p></div>
       )}
     </div>
   );

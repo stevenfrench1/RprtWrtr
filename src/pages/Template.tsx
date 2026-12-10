@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { db, saveSettings, today } from '../db';
+import { db, reopenCycle, saveSettings, today } from '../db';
 import { guessGender, pronounState } from '../lib/names';
 import {
   andList,
@@ -100,6 +100,8 @@ export function TemplateReview(props: {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const shut = closing(info.end);
+  // A closed cycle is archived: a file is not saved into it, nor moved out of it, until it is reopened.
+  const sealed = cycle?.closed ? cycle : before ? d.cycleMap.get(before.cycleId)?.closed ? d.cycleMap.get(before.cycleId) : undefined : undefined;
 
   const conflicts = useMemo(() => findConflicts(parsed, choices, cycle?.id, d.pupils, d.reports), [parsed, choices, cycle?.id, d.pupils, d.reports]);
   // How many reports the round comes to once this file joins it.
@@ -220,11 +222,11 @@ export function TemplateReview(props: {
           <select id="tpl-cycle" value={cycleId} onChange={(e) => setCycleId(e.target.value)}>
             {d.cycles.map((c) => {
               const files = othersIn(c);
-              return <option key={c.id} value={c.id}>{c.name}{files.length ? ` (with ${andList(files.map(fileLabel))})` : ''}</option>;
+              return <option key={c.id} value={c.id}>{c.name}{c.closed ? ' (closed)' : ''}{files.length ? ` (with ${andList(files.map(fileLabel))})` : ''}</option>;
             })}
             <option value="">A new cycle: {info.cycleName || props.name}{info.end ? `, due ${day(info.end)}` : ''}</option>
           </select>
-          {!cycle?.current && (
+          {!cycle?.current && !cycle?.closed && (
             <label className="check small"><input type="checkbox" checked={makeCurrent} onChange={(e) => setMakeCurrent(e.target.checked)} /> Make it the current cycle</label>
           )}
         </div>
@@ -380,10 +382,19 @@ export function TemplateReview(props: {
       )}
 
       {error && <div className="callout error">{error}</div>}
+      {sealed && (
+        <div className="callout warn spread">
+          <span>
+            {sealed.id === cycle?.id ? <>{sealed.name} is closed and archived, so nothing is saved into it.</> : <>This iSAMS cycle’s file is archived with {sealed.name}, which is closed.</>}{' '}
+            Reopen {sealed.name} to load a new download of it{sealed.id === cycle?.id ? ', or save this file under another cycle' : ''}.
+          </span>
+          <button className="btn sm" onClick={() => reopenCycle(sealed.id)}>Reopen {sealed.name}</button>
+        </div>
+      )}
       {problems.map((p) => <div key={p} className="callout warn">{p}</div>)}
       <div className="spread">
         <span className="muted small">Nothing is saved until you press the button. The file stays on this device.</span>
-        <button className="btn primary" disabled={saving || problems.length > 0} onClick={save}>
+        <button className="btn primary" disabled={saving || problems.length > 0 || !!sealed} onClick={save}>
           {saving ? 'Saving…' : `Save ${pupilsN} pupil${pupilsN === 1 ? '' : 's'} and start writing`}
         </button>
       </div>
@@ -395,7 +406,7 @@ export function TemplateReview(props: {
  * The iSAMS files for a cycle on the export screen. Where the cycle holds one file per year group,
  * the reports were written as one set, and each file is filled with its own pupils' reports.
  */
-export function TemplateFiles({ cycle, templates }: { cycle: Cycle; templates: IsamsTemplate[] }) {
+export function TemplateFiles({ cycle, templates, locked = false }: { cycle: Cycle; templates: IsamsTemplate[]; /** The cycle is closed: files are shown, never filled. */ locked?: boolean }) {
   const d = useData();
   const files = useMemo(() => cycleFiles(templates, cycle.id), [templates, cycle.id]);
   const several = files.length > 1;
@@ -430,14 +441,14 @@ export function TemplateFiles({ cycle, templates }: { cycle: Cycle; templates: I
               <h2>{inWords(files.length).replace(/^./, (c) => c.toUpperCase())} iSAMS files, one per year group</h2>
               <span className="muted small">{files.map((t) => `${fileLabel(t)} (${pupilsIn(t.sheets.flatMap((s) => s.rows))})`).join(' · ')}</span>
             </div>
-            <button className="btn primary" disabled={!toSend.length || busy} onClick={downloadAll}>
+            {!locked && <button className="btn primary" disabled={!toSend.length || busy} onClick={downloadAll}>
               <Icon name="up" />{' '}
               {!toSend.length
                 ? sentAlready.length === files.length ? 'All downloaded' : unsure.length || sentAlready.length ? 'Fresh downloads needed' : 'Nothing ready yet'
                 : toSend.length < files.length
                   ? `Download the ${andList(toSend.map((x) => fileLabel(x.t)))} file${toSend.length === 1 ? '' : 's'}`
                   : `Download all ${inWords(files.length)} files`}
-            </button>
+            </button>}
           </div>
           <p className="muted small">
             You write {cycle.name} as one set; each file below takes only its own year group’s reports. Each file is named after its report cycle in iSAMS:
@@ -458,13 +469,13 @@ export function TemplateFiles({ cycle, templates }: { cycle: Cycle; templates: I
           )}
         </div>
       )}
-      {files.map((t) => <TemplateCard key={t.id} t={t} several={several} />)}
+      {files.map((t) => <TemplateCard key={t.id} t={t} several={several} locked={locked} />)}
     </div>
   );
 }
 
 /** One template on the export screen: who is ready, who is not, and the filled file. */
-export function TemplateCard({ t, several = false }: { t: IsamsTemplate; several?: boolean }) {
+export function TemplateCard({ t, several = false, locked = false }: { t: IsamsTemplate; several?: boolean; locked?: boolean }) {
   const d = useData();
   const plan = useMemo(() => planExport(t, d.reports, d.pupilMap), [t, d.reports, d.pupilMap]);
   const total = plan.sheets.reduce((n, s) => n + s.total, 0);
@@ -559,11 +570,13 @@ export function TemplateCard({ t, several = false }: { t: IsamsTemplate; several
         </div>
       )}
       <div className="spread">
-        <button className="btn ghost sm danger" onClick={async () => {
+        {locked ? <span /> : <button className="btn ghost sm danger" onClick={async () => {
           if (confirm(`Forget the template file for ${t.info.cycleName || t.fileName}? Your reports stay; you would need to drop the template in again to export.`)) await db.templates.delete(t.id);
-        }}><Icon name="trash" size={14} /> Forget template</button>
+        }}><Icon name="trash" size={14} /> Forget template</button>}
         <span className="row">
-          {state !== 'ready' ? (
+          {locked ? (
+            <span className="pill"><Icon name="lock" size={11} /> Archived with the cycle</span>
+          ) : state !== 'ready' ? (
             fresh
           ) : (
             <button className={`btn ${several ? '' : 'primary'}`} disabled={!cells} onClick={download}>

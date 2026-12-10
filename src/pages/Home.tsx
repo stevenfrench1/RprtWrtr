@@ -1,17 +1,25 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { andList, cycleFiles, fileLabel } from '../lib/templates';
 import type { Sel } from '../App';
+import { closeSummary, lastClosed, nextTerm, termNotes } from '../lib/close';
 import { loadDemo } from '../lib/demo';
-import { KIND_LABEL, KINDS, rules, ruleSummary, type Cycle } from '../types';
+import { cycleEnd, KIND_LABEL, KINDS, rules, ruleSummary, type Cycle } from '../types';
 import { Icon, useData } from '../ui';
 import { closing } from './Template';
-import { CycleDialog } from './Cycle';
+import { closedOn, CloseCycleDialog, confirmReopen, CycleDialog } from './Cycle';
 
 export function Home({ setSel }: { setSel: (s: Sel) => void }) {
   const d = useData();
   const c = d.current;
-  const [dialog, setDialog] = useState<{ cycle?: Cycle } | null>(null);
+  const [dialog, setDialog] = useState<{ cycle?: Cycle; next?: boolean } | null>(null);
+  // Held here rather than read from the current cycle, which it stops being the moment it closes.
+  const [shutting, setShutting] = useState<Cycle | null>(null);
   const R = rules(c?.limits);
+  // With the last cycle closed and no new one started, Home says so and offers the next.
+  const archived = !c ? lastClosed(d.cycles) : undefined;
+  const sum = useMemo(() => (c ? closeSummary(c, d.groups, d.reports, d.templates) : null), [c, d.groups, d.reports, d.templates]);
+  const allFinal = !!sum && sum.final > 0 && sum.open === 0;
+  const term = termNotes(d.notes, d.cycles);
   const hour = new Date().getHours();
   const name = d.settings.voice.teacherName.split(' ')[0];
   const hello = `Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}${name ? `, ${name}` : ''}`;
@@ -35,14 +43,43 @@ export function Home({ setSel }: { setSel: (s: Sel) => void }) {
     <div className="page">
       <header>
         <h1>{hello}</h1>
-        <p>{c ? <>Current cycle: <b>{c.name}</b>{c.date && <>, due {new Date(c.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}</>}.</> : 'Reports that sound like you, with the drudgery taken out.'}</p>
+        <p>
+          {c ? <>Current cycle: <b>{c.name}</b>{c.date && <>, due {new Date(c.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}</>}.</>
+            : archived ? <><b>{archived.name}</b> is closed and archived. Start the next cycle when you are ready to write again.</>
+            : 'Reports that sound like you, with the drudgery taken out.'}
+        </p>
         {c && (
           <div className="row" style={{ marginTop: 10 }}>
             <button className="btn sm" onClick={() => setDialog({ cycle: c })}><Icon name="cog" size={13} /> Cycle settings</button>
             <button className="btn sm" onClick={() => setDialog({})}><Icon name="plus" size={13} /> Start a new cycle</button>
+            <button className="btn sm" onClick={() => setShutting(c)}><Icon name="lock" size={13} /> Close and archive cycle</button>
           </div>
         )}
       </header>
+
+      {allFinal && (
+        <div className="callout ok spread" style={{ marginBottom: 22 }}>
+          <span><b>Every report in {c!.name} is final</b> ({sum!.final} in all). When the last of them is in iSAMS, close the cycle to archive it and start the next.</span>
+          <button className="btn primary sm" onClick={() => setShutting(c!)}><Icon name="lock" size={13} /> Close and archive</button>
+        </div>
+      )}
+
+      {archived && (
+        <div className="card stack" style={{ marginBottom: 22 }}>
+          <div className="spread">
+            <h2>Ready for the next cycle</h2>
+            <span className="pill">{closedOn(archived)}</span>
+          </div>
+          <p className="muted small" style={{ margin: 0 }}>
+            The reports in {archived.name} are kept read-only as the history the next cycle draws on: previous reports and targets beside each draft, and grade changes on the Progress page.
+            Notes you add from now on go towards the next cycle.
+          </p>
+          <div className="row">
+            <button className="btn primary sm" onClick={() => setDialog({ next: true })}><Icon name="plus" size={13} /> Start the next cycle</button>
+            <button className="btn sm" onClick={() => confirmReopen(archived, d.cycles, d.toast)}>Reopen {archived.name}</button>
+          </div>
+        </div>
+      )}
 
       {todo.length > 0 && (
         <div className="card stack" style={{ marginBottom: 22 }}>
@@ -114,7 +151,7 @@ export function Home({ setSel }: { setSel: (s: Sel) => void }) {
         <div className="grid mt">
           <div className="card stack">
             <h2>Notes this term</h2>
-            <p className="muted small">{d.notes.length} recorded across {new Set(d.notes.map((n) => n.pupilId)).size} of {d.pupils.length} pupils. Press <kbd>N</kbd> anywhere to add one.</p>
+            <p className="muted small">{term.length} recorded across {new Set(term.map((n) => n.pupilId)).size} of {d.pupils.length} pupils{term.length < d.notes.length ? `, since ${lastClosed(d.cycles)!.name} closed` : ''}. Press <kbd>N</kbd> anywhere to add one.</p>
             <div><button className="btn sm" onClick={() => d.quickNote()}><Icon name="plus" size={13} /> Quick note</button></div>
           </div>
           <div className="card stack">
@@ -126,7 +163,10 @@ export function Home({ setSel }: { setSel: (s: Sel) => void }) {
           </div>
         </div>
       )}
-      {dialog && <CycleDialog cycle={dialog.cycle} onClose={() => setDialog(null)} />}
+      {dialog && (
+        <CycleDialog cycle={dialog.cycle} {...(dialog.next && archived ? nextTerm(cycleEnd(archived)) : {})} onClose={() => setDialog(null)} />
+      )}
+      {shutting && <CloseCycleDialog cycle={shutting} onClose={() => setShutting(null)} />}
     </div>
   );
 }

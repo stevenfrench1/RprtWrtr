@@ -1,4 +1,4 @@
-import { rule, type Cycle, type Group, type Report } from '../types';
+import { currentCycle, cycleEnd, rule, type Cycle, type Group, type Report } from '../types';
 import type { Data } from '../ui';
 import { analyse, chosen, gridText, type SheetRow } from './grades';
 import { buildPrompt, type PupilBrief } from './prompt';
@@ -37,7 +37,11 @@ export function myWriting(d: Data, skip: Set<string> = new Set()): Writing[] {
 /** What identifies a line of reports over time: the pupil, the kind of report and, for subject reports, the subject. */
 export type Strand = Pick<Report, 'pupilId' | 'kind' | 'subject'> & { id?: string };
 
-const when = (d: Pick<Data, 'cycleMap'>, r: Report) => d.cycleMap.get(r.cycleId)?.date ?? '';
+/** When a report was finished: the day its cycle ended (closed, or due). */
+const when = (d: Pick<Data, 'cycleMap'>, r: Report) => {
+  const c = d.cycleMap.get(r.cycleId);
+  return c ? cycleEnd(c) : '';
+};
 const cycleName = (d: Data, r: Report) => (d.cycleMap.get(r.cycleId)?.name ?? '').replace(/\s*\(demo\)/, '');
 
 /**
@@ -50,7 +54,7 @@ export function earlierReports(d: Pick<Data, 'reports' | 'cycleMap'>, r: Strand,
       (x) =>
         x.pupilId === r.pupilId && x.id !== r.id && x.kind === r.kind && (x.text.trim() || hasGrades(x)) &&
         (r.kind !== 'subject' || sameSubject(x.subject, r.subject)) &&
-        when(d, x) < cycle.date,
+        when(d, x) < cycleEnd(cycle),
     )
     .sort((a, b) => when(d, b).localeCompare(when(d, a)) || Number(b.mine) - Number(a.mine));
 }
@@ -103,8 +107,8 @@ function movedSince(d: Data, r: Report, cycle: Cycle): string[] {
   });
 }
 
-/** The date of the latest cycle before this one ('' if there is none). */
-export const priorDate = (cycles: Cycle[], cycle: Cycle) => cycles.reduce((m, c) => (c.date < cycle.date && c.date > m ? c.date : m), '');
+/** The day the latest cycle before this one ended ('' if there is none). */
+export const priorDate = (cycles: Cycle[], cycle: Cycle) => cycles.reduce((m, c) => (c.date < cycle.date && cycleEnd(c) > m ? cycleEnd(c) : m), '');
 
 /**
  * Whether a file of notes was written for an earlier cycle than the one being written now, going by the month or
@@ -112,9 +116,13 @@ export const priorDate = (cycles: Cycle[], cycle: Cycle) => cycles.reduce((m, c)
  * this cycle, or with no date in the name, are filed on each pupil so they go into this cycle's drafts.
  */
 export function pastNotes(file: string, cycles: Cycle[]): boolean {
-  const current = cycles.find((c) => c.current) ?? [...cycles].sort((a, b) => b.date.localeCompare(a.date))[0];
-  if (!current) return true; // no cycle to file them under
+  const current = currentCycle(cycles);
   const when = termOf(file);
+  if (!current) {
+    if (!cycles.length) return true; // no cycle to file them under
+    // Every cycle is closed: notes after the last one ended are for the next cycle, not yet started.
+    return !!when && when <= cycles.reduce((m, c) => (cycleEnd(c) > m ? cycleEnd(c) : m), '');
+  }
   if (!when) return false;
   // With no earlier cycle on file, this one is taken to have begun four months before it falls due.
   const start = priorDate(cycles, current) || new Date(Date.parse(current.date) - 120 * 864e5).toISOString().slice(0, 10);
@@ -140,14 +148,14 @@ export function notesFrom(d: Pick<Data, 'reports' | 'cycleMap'>, r: Strand, cycl
   if (last) return when(d, last);
   return d.reports.reduce((m, x) => {
     const w = when(d, x);
-    return x.pupilId === r.pupilId && (x.text.trim() || hasGrades(x)) && w < cycle.date && w > m ? w : m;
+    return x.pupilId === r.pupilId && (x.text.trim() || hasGrades(x)) && w < cycleEnd(cycle) && w > m ? w : m;
   }, '');
 }
 
-/** The notes a finished report was written from: those on the pupil in its own cycle, and no later. */
+/** The notes a finished report was written from: those on the pupil in its own cycle, and none after it ended. */
 export function notesBehind(d: Pick<Data, 'reports' | 'cycleMap' | 'notes'>, r: Report) {
   const cycle = d.cycleMap.get(r.cycleId);
-  return cycle ? notesFor(d, r, cycle).filter((n) => n.date <= cycle.date) : [];
+  return cycle ? notesFor(d, r, cycle).filter((n) => n.date <= cycleEnd(cycle)) : [];
 }
 
 export function makeBrief(d: Data, r: Report, cycle: Cycle, withCurrent = false): PupilBrief {
