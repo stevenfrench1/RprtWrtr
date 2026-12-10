@@ -97,7 +97,7 @@ export function RuleTable(props: { value: Partial<Record<Kind, Limit>>; onPatch:
  * Start a report cycle, or change one: name and date, which of the three report types are written,
  * and each type's length and options, taken from a template and adjusted.
  */
-export function CycleDialog(props: { cycle?: Cycle; focus?: Kind; onClose: () => void }) {
+export function CycleDialog(props: { cycle?: Cycle; focus?: Kind; /** A suggested name for a new cycle. */ name?: string; onClose: () => void }) {
   const d = useData();
   const editing = props.cycle;
   const templates = d.settings.templates;
@@ -107,7 +107,7 @@ export function CycleDialog(props: { cycle?: Cycle; focus?: Kind; onClose: () =>
     ...(last && !editing ? [{ id: '@last', name: `The same as ${last.name}`, limits: last.limits }] : []),
   ];
   const first = sources[0];
-  const [name, setName] = useState(editing?.name ?? '');
+  const [name, setName] = useState(editing?.name ?? props.name ?? '');
   const [date, setDate] = useState(editing?.date ?? today());
   const [current, setCurrent] = useState(!editing);
   const [draft, setDraftState] = useState<Rules>(() => rules(structuredClone(editing?.limits ?? first?.limits ?? DEFAULT_LIMITS)));

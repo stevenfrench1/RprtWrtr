@@ -3,6 +3,7 @@ import type { Sel } from '../App';
 import { db, ensureReports, today, uid } from '../db';
 import { notesFor, previousReports, subjectReports } from '../lib/brief';
 import { lastTarget, measure, runChecks, worst, type Issue } from '../lib/checks';
+import { looksPast } from '../lib/setup';
 import { fieldsFor } from '../lib/templates';
 import { learnLesson, personalise, phraseBank } from '../lib/voice';
 import { fullName, gradeList, KIND_LABEL, KINDS, knownAs, rules, ruleSummary, type Cycle, type Group, type Kind, type Pupil, type Report, type Rule } from '../types';
@@ -11,6 +12,7 @@ import { CycleDialog } from './Cycle';
 import { DraftDialog } from './Draft';
 import { AcademicPicture, GradePaste } from './Grades';
 import { PronounControl } from './Pronouns';
+import { SetUp } from './SetUp';
 
 type Tab = 'checks' | 'then' | 'subjects' | 'phrases';
 
@@ -24,7 +26,11 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
   const sets = d.groups.filter((g) => g.kind === kind);
   const group = chosen ?? sets[0];
   const setup = R[kind];
-  const live = !!cycle && !!group && setup.on;
+  // Writing needs a set and a cycle. Pupils can arrive with neither, and past reports bring only last
+  // term's cycle, which new reports should not be written into unless it is picked on purpose.
+  // Worked out first, so no blank reports are made in that cycle while the set-up screen is showing.
+  const pastOnly = !!cycle && !sel.cycleId && looksPast(cycle, d.reports, today());
+  const live = !!cycle && !!group && setup.on && !pastOnly;
   const [filter, setFilter] = useState<'all' | 'open'>('all');
   const [tab, setTab] = useState<Tab>('checks');
   const [drafting, setDrafting] = useState<'set' | 'one' | null>(null);
@@ -61,20 +67,8 @@ export function Write({ sel, setSel }: { sel: Sel; setSel: (s: Sel) => void }) {
     return m;
   }, [rows, cycle, group, setup, d.settings.voice.banned]); // eslint-disable-line
 
-  if (!cycle || !d.groups.length)
-    return (
-      <div className="page">
-        <div className="empty card">
-          <h2>Nothing to write yet</h2>
-          <p>{cycle ? 'Import a class list from iSAMS, or make a set under Pupils and sets.' : 'Start a report cycle: choose which of your English Teacher, Tutor and Houseparent reports you are writing and how long each should be.'} Or load the demonstration set to look around.</p>
-          <div className="row" style={{ justifyContent: 'center', marginTop: 14 }}>
-            {!cycle && <button className="btn primary" onClick={() => setEditing('new')}>Start a report cycle</button>}
-            <button className={`btn ${cycle ? 'primary' : ''}`} onClick={() => d.go('import')}>Import from iSAMS</button>
-          </div>
-        </div>
-        {editing && <CycleDialog onClose={() => setEditing(null)} />}
-      </div>
-    );
+  if (!cycle || !d.groups.length || pastOnly)
+    return <SetUp cycle={cycle} picked={!!sel.cycleId} onUseCycle={(id) => setSel({ ...sel, cycleId: id })} />;
 
   const active = rows.find((x) => x.p.id === sel.pupilId) ?? rows[0];
   const shown = rows.filter((x) => filter === 'all' || x.r.status !== 'final');
