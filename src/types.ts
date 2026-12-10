@@ -149,7 +149,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   mappings: {},
   lastBackup: '',
-  perPrompt: 12,
+  perPrompt: 25,
 };
 
 export const knownAs = (p: Pick<Pupil, 'preferred' | 'forename'>) => p.preferred || p.forename;

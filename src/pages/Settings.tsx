@@ -120,7 +120,7 @@ export function SettingsPage() {
         </Field>
         <Field label="Pupils per prompt" hint="smaller batches give more careful drafts; larger ones mean fewer pastes">
           <select value={d.settings.perPrompt} onChange={(e) => saveSettings({ perPrompt: Number(e.target.value) })} style={{ width: 120 }}>
-            {[4, 6, 8, 12, 16, 30].map((n) => <option key={n} value={n}>{n}</option>)}
+            {[4, 6, 8, 12, 16, 25, 30].map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
         </Field>
       </div>
